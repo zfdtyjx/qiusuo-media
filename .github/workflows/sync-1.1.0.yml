@@ -1,0 +1,29 @@
+name: sync-1.1.0-source
+
+on:
+  push:
+    paths:
+      - ".release/source-zip.txt"
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 下载并校验源码包后提交
+        run: |
+          set -euo pipefail
+          URL=$(tr -d '\r\n' < .release/source-zip.txt)
+          curl -L --retry 3 --fail --max-time 600 -o /tmp/src.zip "$URL"
+          echo "973682f72301734ed127549c3a39edc9b727f77e208e08fd4990ddad2a8eb6f3  /tmp/src.zip" | sha256sum -c -
+          unzip -o /tmp/src.zip -d .
+          git config user.name "qiusuo-release-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -m "feat: 求索影音 1.1.0 双引擎万能播放（VLC 兜底）+ 框架第10/11条 web 覆盖层"
+          git push origin HEAD:main
