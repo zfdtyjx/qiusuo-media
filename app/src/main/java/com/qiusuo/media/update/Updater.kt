@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.core.content.FileProvider
 import com.qiusuo.media.domain.CacheBudgetPolicy
 import com.qiusuo.media.domain.HttpResumable
+import com.qiusuo.media.domain.WebOverlayPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -79,17 +80,43 @@ object Updater {
         results.maxByOrNull { it.versionCode }
     }
 
-    suspend fun syncWebConfig(context: Context): Int? = withContext(Dispatchers.IO) {
+    /**
+     * 资源热更新（框架第 10/11 条）：HTTPS → 大小/穿越/键白名单校验 → 写临时文件 → 重新解析确认 → 落盘。
+     * 只在 version 大于 currentVersion 时覆盖；写入成功后由调用方置 pending，等 UI appReady 握手，10 秒不握手回滚。
+     */
+    suspend fun syncWebConfig(context: Context, currentVersion: Int): Int? = withContext(Dispatchers.IO) {
         return@withContext try {
+            if (!WebOverlayPolicy.isHttps(WEB_URL)) return@withContext null
             val text = fetchText(WEB_URL)
+            if (!WebOverlayPolicy.isAcceptable(WEB_URL, text)) return@withContext null
             val o = JSONObject(text)
+            val keys = o.keys()
+            while (keys.hasNext()) {
+                if (!WebOverlayPolicy.isAllowedKey(keys.next())) return@withContext null
+            }
             val ver = o.optInt("version", 0)
-            if (ver <= 0) return@withContext null
+            if (ver <= currentVersion) return@withContext null
             val dir = File(context.filesDir, "content").apply { mkdirs() }
-            File(dir, "web.json").writeText(text)
+            val tmp = File(dir, "web.json.pending")
+            tmp.writeText(text)
+            JSONObject(tmp.readText())            // 落盘后重新解析一遍，确认不是坏文件
+            val target = File(dir, "web.json")
+            if (target.exists()) target.delete()
+            if (!tmp.renameTo(target)) {
+                tmp.delete()
+                return@withContext null
+            }
             ver
         } catch (e: Exception) {
             null
+        }
+    }
+
+    /** 覆盖层超时未就绪：删掉 web.json，退回 APK 内置默认配置（框架第 10 条回滚）。 */
+    fun rollbackWebConfig(context: Context) {
+        runCatching {
+            val f = File(context.filesDir, "content/web.json")
+            if (f.exists()) f.delete()
         }
     }
 

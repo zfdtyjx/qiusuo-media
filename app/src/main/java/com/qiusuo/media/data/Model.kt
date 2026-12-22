@@ -18,7 +18,7 @@ data class MediaItem(
     val qualityTag: String = "",
     val durationBucket: String = "",
     val lossless: Boolean = false,
-    val engine: String = "EXO",             // 解析路由结果：EXO / MPV
+    val engine: String = "EXO",             // 解析路由结果：EXO / VLC（见 MediaDecodePolicy）
     val coverPath: String = "",
     val subtitlePath: String = "",
     val favorite: Boolean = false,

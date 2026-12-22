@@ -1,0 +1,207 @@
+package com.qiusuo.media.domain;
+
+import java.util.Arrays;
+import java.util.List;
+
+/** 影音播放器领域规则（解码路由 / 缓存预算 / 归类检索）电脑端单测，不依赖 Android / JUnit。 */
+public class MediaDomainPolicyTest {
+
+    static int passed = 0, failed = 0;
+
+    static void check(String name, boolean cond) {
+        if (cond) { passed++; System.out.println("  PASS  " + name); }
+        else { failed++; System.out.println("  FAIL  " + name); }
+    }
+
+    public static void main(String[] args) {
+        System.out.println("== MediaDecodePolicy: 容器识别 ==");
+        check("mp4 → MP4", MediaDecodePolicy.containerOf("a/b/Movie.MP4") == MediaDecodePolicy.Container.MP4);
+        check("m4a → MP4", MediaDecodePolicy.containerOf("song.m4a") == MediaDecodePolicy.Container.MP4);
+        check("mkv → MKV", MediaDecodePolicy.containerOf("x.mkv") == MediaDecodePolicy.Container.MKV);
+        check("m2ts → MPEG_TS", MediaDecodePolicy.containerOf("x.m2ts") == MediaDecodePolicy.Container.MPEG_TS);
+        check("rmvb → REAL_MEDIA", MediaDecodePolicy.containerOf("old.rmvb") == MediaDecodePolicy.Container.REAL_MEDIA);
+        check("wmv → ASF", MediaDecodePolicy.containerOf("old.wmv") == MediaDecodePolicy.Container.ASF);
+        check("ape → APE", MediaDecodePolicy.containerOf("x.ape") == MediaDecodePolicy.Container.APE);
+        check("无扩展名 → UNKNOWN", MediaDecodePolicy.containerOf("README") == MediaDecodePolicy.Container.UNKNOWN);
+        check("空名 → UNKNOWN", MediaDecodePolicy.containerOf(null) == MediaDecodePolicy.Container.UNKNOWN);
+
+        System.out.println("== MediaDecodePolicy: 文件头魔数 ==");
+        check("ftyp → MP4", MediaDecodePolicy.sniffContainer(new byte[]{0, 0, 0, 0x20, 'f', 't', 'y', 'p'}) == MediaDecodePolicy.Container.MP4);
+        check("EBML → MKV", MediaDecodePolicy.sniffContainer(new byte[]{0x1A, 0x45, (byte) 0xDF, (byte) 0xA3, 0, 0}) == MediaDecodePolicy.Container.MKV);
+        check("FLV → FLV", MediaDecodePolicy.sniffContainer(new byte[]{'F', 'L', 'V', 1}) == MediaDecodePolicy.Container.FLV);
+        check("RIFF/WAVE → WAV", MediaDecodePolicy.sniffContainer(new byte[]{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E'}) == MediaDecodePolicy.Container.WAV);
+        check("RIFF/AVI → AVI", MediaDecodePolicy.sniffContainer(new byte[]{'R', 'I', 'F', 'F', 0, 0, 0, 0, 'A', 'V', 'I', ' '}) == MediaDecodePolicy.Container.AVI);
+        check("ASF → ASF", MediaDecodePolicy.sniffContainer(new byte[]{0x30, 0x26, (byte) 0xB2, 0x75}) == MediaDecodePolicy.Container.ASF);
+        check(".RMF → REAL_MEDIA", MediaDecodePolicy.sniffContainer(new byte[]{'.', 'R', 'M', 'F'}) == MediaDecodePolicy.Container.REAL_MEDIA);
+        check("fLaC → FLAC", MediaDecodePolicy.sniffContainer(new byte[]{'f', 'L', 'a', 'C'}) == MediaDecodePolicy.Container.FLAC);
+        check("OggS → OGG", MediaDecodePolicy.sniffContainer(new byte[]{'O', 'g', 'g', 'S'}) == MediaDecodePolicy.Container.OGG);
+        check("ID3 → MP3", MediaDecodePolicy.sniffContainer(new byte[]{'I', 'D', '3', 3}) == MediaDecodePolicy.Container.MP3);
+        check("PNG → UNKNOWN", MediaDecodePolicy.sniffContainer(new byte[]{(byte) 0x89, 'P', 'N', 'G'}) == MediaDecodePolicy.Container.UNKNOWN);
+        check("字节不足 → UNKNOWN", MediaDecodePolicy.sniffContainer(new byte[]{1, 2}) == MediaDecodePolicy.Container.UNKNOWN);
+
+        System.out.println("== MediaDecodePolicy: 编码归一 ==");
+        check("avc1.64001f → H264", "H264".equals(MediaDecodePolicy.normalizeVideoCodec("avc1.64001f")));
+        check("V_MPEG4/ISO/AVC → H264", "H264".equals(MediaDecodePolicy.normalizeVideoCodec("V_MPEG4/ISO/AVC")));
+        check("hev1.1.6 → HEVC", "HEVC".equals(MediaDecodePolicy.normalizeVideoCodec("hev1.1.6")));
+        check("V_MPEGH/ISO/HEVC → HEVC", "HEVC".equals(MediaDecodePolicy.normalizeVideoCodec("V_MPEGH/ISO/HEVC")));
+        check("vp09 → VP9", "VP9".equals(MediaDecodePolicy.normalizeVideoCodec("vp09.00.40.08")));
+        check("av01 → AV1", "AV1".equals(MediaDecodePolicy.normalizeVideoCodec("av01.0.08M")));
+        check("mp4v → MPEG4", "MPEG4".equals(MediaDecodePolicy.normalizeVideoCodec("mp4v.20.9")));
+        check("WMV3 → WMV", "WMV".equals(MediaDecodePolicy.normalizeVideoCodec("WMV3")));
+        check("RV40 → REAL_VIDEO", "REAL_VIDEO".equals(MediaDecodePolicy.normalizeVideoCodec("RV40")));
+        check("mp4a.40.2 → AAC", "AAC".equals(MediaDecodePolicy.normalizeAudioCodec("mp4a.40.2")));
+        check("ac-3 → AC3", "AC3".equals(MediaDecodePolicy.normalizeAudioCodec("ac-3")));
+        check("ec-3 → EAC3", "EAC3".equals(MediaDecodePolicy.normalizeAudioCodec("ec-3")));
+        check("dca → DTS", "DTS".equals(MediaDecodePolicy.normalizeAudioCodec("dca")));
+        check("A_OPUS → OPUS", "OPUS".equals(MediaDecodePolicy.normalizeAudioCodec("A_OPUS")));
+        check("A_VORBIS → VORBIS", "VORBIS".equals(MediaDecodePolicy.normalizeAudioCodec("A_VORBIS")));
+        check("wmapro → WMA", "WMA".equals(MediaDecodePolicy.normalizeAudioCodec("wmapro")));
+        check("subrip → SRT", "SRT".equals(MediaDecodePolicy.normalizeSubtitle("subrip")));
+        check("hdmv_pgs_subtitle → PGS 且是图形字幕", "PGS".equals(MediaDecodePolicy.normalizeSubtitle("hdmv_pgs_subtitle")) && MediaDecodePolicy.isImageSubtitle("PGS"));
+        check("ass 不是图形字幕", !MediaDecodePolicy.isImageSubtitle(MediaDecodePolicy.normalizeSubtitle("ssa")));
+
+        System.out.println("== MediaDecodePolicy: 双引擎路由 ==");
+        check("MP4 + H264 + AAC → EXO", "EXO".equals(MediaDecodePolicy.route(MediaDecodePolicy.Container.MP4, "avc1", "mp4a", false)));
+        check("MKV + HEVC + DTS → EXO", "EXO".equals(MediaDecodePolicy.route(MediaDecodePolicy.Container.MKV, "hev1", "dca", false)));
+        check("TS + H264 + AC3 → EXO", "EXO".equals(MediaDecodePolicy.route(MediaDecodePolicy.Container.MPEG_TS, "h264", "ac-3", false)));
+        check("FLV + H264 + AAC → EXO", "EXO".equals(MediaDecodePolicy.route(MediaDecodePolicy.Container.FLV, "h264", "aac", false)));
+        check("AVI → VLC（容器不在 ExoPlayer 列表）", MediaDecodePolicy.ENGINE_VLC.equals(MediaDecodePolicy.route(MediaDecodePolicy.Container.AVI, "mpeg4", "mp3", false)));
+        check("WMV/ASF → VLC", MediaDecodePolicy.ENGINE_VLC.equals(MediaDecodePolicy.route(MediaDecodePolicy.Container.ASF, "wmv3", "wma", false)));
+        check("RMVB → VLC", MediaDecodePolicy.ENGINE_VLC.equals(MediaDecodePolicy.route(MediaDecodePolicy.Container.REAL_MEDIA, "rv40", "aac", false)));
+        check("APE → VLC", MediaDecodePolicy.ENGINE_VLC.equals(MediaDecodePolicy.route(MediaDecodePolicy.Container.APE, "", "ape", false)));
+        check("MP4 内 WMV 视频轨 → VLC", MediaDecodePolicy.ENGINE_VLC.equals(MediaDecodePolicy.route(MediaDecodePolicy.Container.MP4, "wmv3", "aac", false)));
+        check("MKV 内 RV40 → VLC", MediaDecodePolicy.ENGINE_VLC.equals(MediaDecodePolicy.route(MediaDecodePolicy.Container.MKV, "RV40", "aac", false)));
+        check("MP4 内 WMA 音轨 → VLC", MediaDecodePolicy.ENGINE_VLC.equals(MediaDecodePolicy.route(MediaDecodePolicy.Container.MP4, "h264", "wma", false)));
+        check("只有 PGS 图形字幕 → VLC", MediaDecodePolicy.ENGINE_VLC.equals(MediaDecodePolicy.route(MediaDecodePolicy.Container.MKV, "hevc", "aac", true)));
+        check("未知容器先试 EXO", "EXO".equals(MediaDecodePolicy.route(MediaDecodePolicy.Container.UNKNOWN, "", "", false)));
+        check("EXO 失败回退 VLC", MediaDecodePolicy.ENGINE_VLC.equals(MediaDecodePolicy.fallback("EXO")));
+        check("VLC 失败无更多引擎", MediaDecodePolicy.fallback(MediaDecodePolicy.ENGINE_VLC) == null);
+
+        System.out.println("== MediaDecodePolicy: 引擎标记归一化（兼容 1.0.0 旧数据） ==");
+        check("EXO → EXO", "EXO".equals(MediaDecodePolicy.engineOf("EXO")));
+        check("VLC → VLC", "VLC".equals(MediaDecodePolicy.engineOf("VLC")));
+        check("旧 MPV 标记 → VLC", "VLC".equals(MediaDecodePolicy.engineOf("MPV")));
+        check("小写 vlc → VLC", "VLC".equals(MediaDecodePolicy.engineOf("vlc")));
+        check("空 → EXO", "EXO".equals(MediaDecodePolicy.engineOf(null)) && "EXO".equals(MediaDecodePolicy.engineOf("")));
+        check("未知标记 → EXO", "EXO".equals(MediaDecodePolicy.engineOf("FOO")));
+        check("engineLabel: VLC", "VLC 开源引擎".equals(MediaDecodePolicy.engineLabel("MPV")));
+        check("engineLabel: EXO", "ExoPlayer".equals(MediaDecodePolicy.engineLabel("EXO")));
+
+        System.out.println("== WebOverlayPolicy: 热更新准入（框架第 11 条） ==");
+        String okUrl = "https://raw.githubusercontent.com/zfdtyjx/qiusuo-media-releases/main/web.json";
+        String okJson = "{\"version\":2,\"playDefaults\":{\"introSkipSeconds\":15}}";
+        check("https 放行", WebOverlayPolicy.isHttps(okUrl));
+        check("http 拒收", !WebOverlayPolicy.isHttps("http://raw.githubusercontent.com/x/web.json"));
+        check("file:// 拒收", !WebOverlayPolicy.isHttps("file:///data/web.json"));
+        check("空地址拒收", !WebOverlayPolicy.isHttps(null));
+        check("正常 JSON 通过", WebOverlayPolicy.isAcceptable(okUrl, okJson));
+        check("含 .. 路径穿越拒收", !WebOverlayPolicy.isAcceptable(okUrl, "{\"version\":2,\"notes\":\"../../etc\"}"));
+        check("含 file:// 拒收", !WebOverlayPolicy.isAcceptable(okUrl, "{\"version\":2,\"src\":\"file:///x\"}"));
+        check("含 javascript: 拒收", !WebOverlayPolicy.isAcceptable(okUrl, "{\"version\":2,\"x\":\"javascript:alert(1)\"}"));
+        check("空内容拒收", !WebOverlayPolicy.isAcceptable(okUrl, "   "));
+        StringBuilder big = new StringBuilder();
+        while (big.length() <= WebOverlayPolicy.MAX_BYTES) big.append('a');
+        check("超过 64KB 拒收", !WebOverlayPolicy.isAcceptable(okUrl, big.toString()));
+        check("白名单键 version 允许", WebOverlayPolicy.isAllowedKey("version"));
+        check("白名单键 mediaSources 允许", WebOverlayPolicy.isAllowedKey("mediaSources"));
+        check("白名单键 playDefaults 允许", WebOverlayPolicy.isAllowedKey("playDefaults"));
+        check("未知键 nativeLib 拒收", !WebOverlayPolicy.isAllowedKey("nativeLib"));
+        check("未知键 dex 拒收", !WebOverlayPolicy.isAllowedKey("dex"));
+
+        System.out.println("== CacheBudgetPolicy: 额度与收纳 ==");
+        long GB = 1024L * 1024 * 1024;
+        check("额度取配置上限 8GB", CacheBudgetPolicy.effectiveMax(8 * GB, 100 * GB, 1 * GB, 1 * GB) == 8 * GB);
+        check("磁盘紧张时额度被压缩为 1GB", CacheBudgetPolicy.effectiveMax(8 * GB, 2 * GB, 0, 1 * GB) == 1 * GB);
+        check("磁盘无空间时额度为 0", CacheBudgetPolicy.effectiveMax(8 * GB, GB / 2, GB / 2, GB) == 0);
+        check("配置为 0 时额度为 0", CacheBudgetPolicy.effectiveMax(0, 100 * GB, 0, GB) == 0);
+        check("正常收纳放行", CacheBudgetPolicy.canAdmit(500L * 1024 * 1024, 8 * GB, 50 * GB, 1 * GB, GB));
+        check("0 字节拒绝", !CacheBudgetPolicy.canAdmit(0, 8 * GB, 50 * GB, 1 * GB, GB));
+        check("小于 64KB 拒绝", !CacheBudgetPolicy.canAdmit(1024, 8 * GB, 50 * GB, 1 * GB, GB));
+        check("超出总额度拒绝", !CacheBudgetPolicy.canAdmit(8 * GB, 8 * GB, 50 * GB, 1 * GB, GB));
+        check("磁盘剩余扣除保留后不够拒绝", !CacheBudgetPolicy.canAdmit(2 * GB, 8 * GB, 2 * GB + GB / 2, 0, GB));
+        check("恰好等于额度可收纳", CacheBudgetPolicy.canAdmit(7 * GB, 8 * GB, 50 * GB, 1 * GB, GB));
+
+        System.out.println("== CacheBudgetPolicy: 淘汰计划 ==");
+        List<CacheBudgetPolicy.Entry> entries = Arrays.asList(
+                new CacheBudgetPolicy.Entry("a", 10, 1, false, false),
+                new CacheBudgetPolicy.Entry("b", 20, 2, true, false),
+                new CacheBudgetPolicy.Entry("c", 30, 3, false, true),
+                new CacheBudgetPolicy.Entry("d", 40, 4, false, false));
+        List<String> plan = CacheBudgetPolicy.planEviction(entries, 35, 100, 100);
+        check("按最久未用先淘汰且跳过固定/播放中", plan != null && plan.size() == 2 && "a".equals(plan.get(0)) && "d".equals(plan.get(1)));
+        check("额度够时不需要淘汰（空清单）", CacheBudgetPolicy.planEviction(entries, 20, 100, 10) != null && CacheBudgetPolicy.planEviction(entries, 20, 100, 10).isEmpty());
+        check("只剩固定和播放中时腾不出返回 null", CacheBudgetPolicy.planEviction(Arrays.asList(
+                new CacheBudgetPolicy.Entry("b", 20, 2, true, false),
+                new CacheBudgetPolicy.Entry("c", 30, 3, false, true)), 10, 100, 100) == null);
+        check("需腾空间超过全部可淘汰时返回 null", CacheBudgetPolicy.planEviction(entries, 80, 100, 100) == null);
+        check("非法大小返回 null", CacheBudgetPolicy.planEviction(entries, 0, 100, 100) == null);
+
+        System.out.println("== CacheBudgetPolicy: 完成校验 ==");
+        String sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        check("大小与 SHA-256 一致通过", CacheBudgetPolicy.verifyCompleted(1000, sha, 1000, sha));
+        check("SHA-256 大写也通过", CacheBudgetPolicy.verifyCompleted(1000, sha, 1000, sha.toUpperCase()));
+        check("大小不一致拒绝", !CacheBudgetPolicy.verifyCompleted(1000, sha, 999, sha));
+        check("SHA-256 不一致拒绝", !CacheBudgetPolicy.verifyCompleted(1000, sha, 1000, sha.replace('0', '1')));
+        check("缺预期 SHA-256 拒绝", !CacheBudgetPolicy.verifyCompleted(1000, null, 1000, sha));
+        check("缺实际 SHA-256 拒绝", !CacheBudgetPolicy.verifyCompleted(1000, sha, 1000, ""));
+        check("非 64 位哈希拒绝", !CacheBudgetPolicy.verifyCompleted(1000, "abc", 1000, "abc"));
+        check("合法 SHA-256 判定", CacheBudgetPolicy.isValidSha256(sha) && !CacheBudgetPolicy.isValidSha256("xyz"));
+
+        System.out.println("== MediaClassifyPolicy: 归类 ==");
+        check("有视频轨 → 视频", MediaClassifyPolicy.kindOf(true, true) == MediaClassifyPolicy.KIND_VIDEO);
+        check("仅音频轨 → 音乐", MediaClassifyPolicy.kindOf(false, true) == MediaClassifyPolicy.KIND_AUDIO);
+        check("无轨道 → 未知", MediaClassifyPolicy.kindOf(false, false) == MediaClassifyPolicy.KIND_UNKNOWN);
+        long MIN = 60L * 1000;
+        check("视频 4 分钟 → 短视频", "短视频(<5分钟)".equals(MediaClassifyPolicy.durationBucket(4 * MIN, MediaClassifyPolicy.KIND_VIDEO)));
+        check("视频 10 分钟 → 短片", "短片(5-30分钟)".equals(MediaClassifyPolicy.durationBucket(10 * MIN, MediaClassifyPolicy.KIND_VIDEO)));
+        check("视频 60 分钟 → 中长片", "中长片(30-90分钟)".equals(MediaClassifyPolicy.durationBucket(60 * MIN, MediaClassifyPolicy.KIND_VIDEO)));
+        check("视频 90 分钟整 → 中长片", "中长片(30-90分钟)".equals(MediaClassifyPolicy.durationBucket(90 * MIN, MediaClassifyPolicy.KIND_VIDEO)));
+        check("视频 120 分钟 → 长片", "长片(>90分钟)".equals(MediaClassifyPolicy.durationBucket(120 * MIN, MediaClassifyPolicy.KIND_VIDEO)));
+        check("时长 0 → 时长未知", "时长未知".equals(MediaClassifyPolicy.durationBucket(0, MediaClassifyPolicy.KIND_VIDEO)));
+        check("音频 20 秒 → 短音效", "短音效(<30秒)".equals(MediaClassifyPolicy.durationBucket(20 * 1000, MediaClassifyPolicy.KIND_AUDIO)));
+        check("音频 3 分钟 → 短曲", "短曲(30秒-4分钟)".equals(MediaClassifyPolicy.durationBucket(3 * MIN, MediaClassifyPolicy.KIND_AUDIO)));
+        check("音频 6 分钟 → 常规歌曲", "常规歌曲(4-8分钟)".equals(MediaClassifyPolicy.durationBucket(6 * MIN, MediaClassifyPolicy.KIND_AUDIO)));
+        check("音频 10 分钟 → 长曲", "长曲(>8分钟)".equals(MediaClassifyPolicy.durationBucket(10 * MIN, MediaClassifyPolicy.KIND_AUDIO)));
+
+        System.out.println("== MediaClassifyPolicy: 画质/格式/字幕 ==");
+        check("3840x2160 → 4K", "4K".equals(MediaClassifyPolicy.qualityTag(3840, 2160)));
+        check("1920x1080 → 1080P", "1080P".equals(MediaClassifyPolicy.qualityTag(1920, 1080)));
+        check("竖屏 1080x1920 → 1080P", "1080P".equals(MediaClassifyPolicy.qualityTag(1080, 1920)));
+        check("1280x720 → 720P", "720P".equals(MediaClassifyPolicy.qualityTag(1280, 720)));
+        check("7680x4320 → 8K", "8K".equals(MediaClassifyPolicy.qualityTag(7680, 4320)));
+        check("640x480 → 480P", "480P".equals(MediaClassifyPolicy.qualityTag(640, 480)));
+        check("320x240 → 低清", "低清".equals(MediaClassifyPolicy.qualityTag(320, 240)));
+        check("宽高 0 → 空标签", "".equals(MediaClassifyPolicy.qualityTag(0, 0)));
+        check("FLAC 无损", MediaClassifyPolicy.isLossless("FLAC") && !MediaClassifyPolicy.isLossy("flac"));
+        check("MP3 有损", MediaClassifyPolicy.isLossy("mp3") && !MediaClassifyPolicy.isLossless("mp3"));
+        check("APE 无损", MediaClassifyPolicy.isLossless("ape"));
+        check("字幕扩展名判定", MediaClassifyPolicy.isSubtitleFile("a.zh.srt") && MediaClassifyPolicy.isSubtitleFile("a.ass") && !MediaClassifyPolicy.isSubtitleFile("a.mp4"));
+        check("lang: xxx.zh.srt → zh", "zh".equals(MediaClassifyPolicy.subtitleLang("movie.zh.srt")));
+        check("lang: xxx.chs.ass → zh", "zh".equals(MediaClassifyPolicy.subtitleLang("movie.chs.ass")));
+        check("lang: xxx.cht.srt → zh-Hant", "zh-Hant".equals(MediaClassifyPolicy.subtitleLang("movie.cht.srt")));
+        check("lang: xxx.en.vtt → en", "en".equals(MediaClassifyPolicy.subtitleLang("movie.en.vtt")));
+        check("lang: 无语言后缀 → 空", "".equals(MediaClassifyPolicy.subtitleLang("movie.srt")));
+
+        System.out.println("== MediaClassifyPolicy: 检索归一化 ==");
+        String n1 = MediaClassifyPolicy.normalize("Big_Buck-Bunny[1080P].mp4");
+        check("英文/符号归一含词元", n1.contains("big buck bunny") && n1.contains("1080p"));
+        check("中文逐字切分", "周 杰 伦 晴 天".equals(MediaClassifyPolicy.normalize("周杰伦-晴天")));
+        String blobMusic = MediaClassifyPolicy.searchBlob("周杰伦", "晴天", "Jay", "01.晴天.flac");
+        check("搜 周杰伦 晴天 命中", MediaClassifyPolicy.matchesAll(blobMusic, "周杰伦 晴天"));
+        check("搜 晴天 单词命中", MediaClassifyPolicy.matchesAll(blobMusic, "晴天"));
+        check("搜 杰伦 部分命中", MediaClassifyPolicy.matchesAll(blobMusic, "杰伦"));
+        check("搜 林俊杰 不命中", !MediaClassifyPolicy.matchesAll(blobMusic, "林俊杰"));
+        check("英文大小写无关", MediaClassifyPolicy.matchesAll(blobMusic, "JAY"));
+        check("空查询不命中", !MediaClassifyPolicy.matchesAll(blobMusic, "  "));
+        String blobVideo = MediaClassifyPolicy.searchBlob("Big Buck Bunny (2008) 1080p", "Blender Foundation", "动画 短片");
+        check("视频多词检索命中", MediaClassifyPolicy.matchesAll(blobVideo, "bunny 1080"));
+        check("视频中文标签命中", MediaClassifyPolicy.matchesAll(blobVideo, "动画"));
+        check("命中标题自动猜测：01. 晴天 [FLAC].flac", "晴天".equals(MediaClassifyPolicy.guessTitle("01. 晴天 [FLAC].flac")));
+        check("标题猜测去 (HDR)：Big Buck Bunny (HDR).mp4", "Big Buck Bunny".equals(MediaClassifyPolicy.guessTitle("[1080P] Big Buck Bunny (HDR).mp4")));
+        check("标题猜测保留年份：2008 Big Buck Bunny.mp4", "2008 Big Buck Bunny".equals(MediaClassifyPolicy.guessTitle("2008 Big Buck Bunny.mp4")));
+        check("basename 去目录与扩展名", "晴天".equals(MediaClassifyPolicy.baseNameOf("/storage/music/晴天.mp3")));
+
+        System.out.println("== 结果：通过 " + passed + "，失败 " + failed + " ==");
+        if (failed > 0) System.exit(1);
+    }
+}

@@ -42,11 +42,16 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import org.videolan.libvlc.util.VLCVideoLayout
 import com.qiusuo.media.AppViewModel
 import com.qiusuo.media.Prefs
 import java.util.Locale
 
-/** 视频播放页：横屏沉浸、底部控制条、倍速、片头片尾跳过开关、外挂字幕由 Media3 自动加载。 */
+/**
+ * 视频播放页：底部控制条、倍速、片头片尾跳过开关。
+ * 画面两种引擎二选一：ExoPlayer（PlayerView）或 VLC 开源兜底引擎（VLCVideoLayout）；
+ * 外挂字幕在 ExoPlayer 走 Media3 SubtitleConfiguration，在 VLC 走 addSlave。
+ */
 @Composable
 fun VideoScreen(vm: AppViewModel) {
     BackHandler { vm.closeVideo() }
@@ -54,17 +59,26 @@ fun VideoScreen(vm: AppViewModel) {
     val dur = if (vm.duration > 0) vm.duration else 1L
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                }
-            },
-            update = { view -> view.player = vm.controller },
-            modifier = Modifier.fillMaxSize()
-        )
+        if (vm.usingVlc) {
+            AndroidView(
+                factory = { ctx -> VLCVideoLayout(ctx).also { vm.attachVlcView(it) } },
+                update = { layout -> vm.attachVlcView(layout) },
+                onRelease = { vm.detachVlcView() },
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+                    }
+                },
+                update = { view -> view.player = vm.controller },
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         // 顶栏
         Row(
@@ -81,7 +95,7 @@ fun VideoScreen(vm: AppViewModel) {
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    "跳过片头 ${Prefs.introSkipSec}s / 片尾 ${Prefs.outroSkipSec}s " + if (Prefs.skipEnabled) "已开启" else "已关闭",
+                    "引擎 ${vm.engineLabel()} · 跳过片头 ${Prefs.introSkipSec}s / 片尾 ${Prefs.outroSkipSec}s " + if (Prefs.skipEnabled) "已开启" else "已关闭",
                     color = Color(0xFFBDBDBD), fontSize = 10.sp
                 )
             }

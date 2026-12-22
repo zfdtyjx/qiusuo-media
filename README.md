@@ -4,8 +4,8 @@
 UI 参照华为/荣耀音乐的「白底 + 红色主色 + 分组卡片 + 底部常驻播放栏」。
 
 - 包名：`com.qiusuo.media`
-- 技术栈：Kotlin · Jetpack Compose Material3 · AndroidX Media3（ExoPlayer + MediaSessionService）· OkHttp · Coil
-- 版本：1.0.0（versionCode 1）
+- 技术栈：Kotlin · Jetpack Compose Material3 · AndroidX Media3（ExoPlayer + MediaSessionService）· VideoLAN libVLC 3.6.5（开源兜底引擎）· OkHttp · Coil
+- 版本：1.1.0（versionCode 2）
 - minSdk 24 / targetSdk 35 / compileSdk 35
 
 ## 功能
@@ -13,33 +13,62 @@ UI 参照华为/荣耀音乐的「白底 + 红色主色 + 分组卡片 + 底部�
 | 模块 | 能力 |
 | --- | --- |
 | 本地扫描 | MediaStore 双路扫描（视频/音频），文件名+容器+时长+分辨率打标，同目录同名外挂字幕自动匹配（.srt/.ass/.vtt） |
+| 双引擎万能解码 | ExoPlayer 主引擎（硬解优先、后台播放）；VLC 开源兜底引擎（AVI / WMV / ASF / RM / RMVB / APE / 图形字幕），ExoPlayer 运行时解码失败自动切 VLC 续播，队列/播放模式/倍速/片头片尾跳过两个引擎一致 |
 | 分类 | 维度：文件夹 / 时长段 / 清晰度 / 格式 / 来源；维度内可按名称、时长、大小、添加时间、最近播放排序 |
 | 连播 | 队列锁定「点播时的分类排序」，播放模式：顺序 / 列表循环 / 单曲循环 / 随机，列表循环＝一直播下去 |
 | 视频跳片头片尾 | 可配置秒数（默认片头 15s、片尾 10s），仅视频、仅播放中生效，片尾触发直接跳下一条 |
 | 在线开源 | Internet Archive advancedsearch + metadata；只保留 licenseurl 含 creativecommons / publicdomain 的条目 |
 | 缓存 | HttpResumable 断点续传 → 大小校验 → 落 `filesDir/cache_media` → 入库为「离线缓存」，断网可检索播放 |
-| 更新 | GitHub 双仓：源码仓 `qiusuo-media` + 发布仓 `qiusuo-media-releases`；version.json 版本清单、web.json 资源热更新 |
+| 更新 | GitHub 双仓：源码仓 `qiusuo-media` + 发布仓 `qiusuo-media-releases`；version.json 版本清单、web.json 资源热更新（覆盖层 appReady 握手 + 10 秒超时回滚） |
 
 ## 目录
 
 ```
 app/src/main/java/com/qiusuo/media/
-  domain/      纯 Java 规则类（零 Android 依赖，可电脑端单测）
+  domain/      纯 Java 规则类（零 Android 依赖，可电脑端单测；MediaDecodePolicy 负责 EXO/VLC 路由与回退）
   data/        Model / MediaDb(SQLiteOpenHelper) / Scanner
   online/      ArchiveOrg 开源源解析
-  playback/    PlaybackService（MediaSessionService + ExoPlayer）
+  playback/    PlaybackService（MediaSessionService + ExoPlayer）/ VlcEngine（libVLC 兜底引擎）
   update/      Updater（多源取最高版本、断点续传、SHA256）
   ui/          Compose 全部界面
 ```
 
+## 开源组件（全部来自公开仓库 / Maven Central）
+
+| 组件 | 来源 | 许可证 |
+| --- | --- | --- |
+| AndroidX Media3（ExoPlayer / MediaSession） | https://github.com/androidx/media | Apache-2.0 |
+| VideoLAN libVLC（`org.videolan.android:libvlc-all:3.6.5`） | https://github.com/videolan/vlc-android | LGPL-2.1+ |
+| OkHttp | https://github.com/square/okhttp | Apache-2.0 |
+| Coil | https://github.com/coil-kt/coil | Apache-2.0 |
+| Kotlin / Compose / Coroutines | https://github.com/JetBrains/kotlin | Apache-2.0 |
+
+引擎分工：ExoPlayer 在 `PlaybackService`（MediaSessionService）里跑完整后台播放链路；VLC 在 `playback/VlcEngine.kt` 里做进程内兜底，只对 ExoPlayer 吃不下的条目或解码失败时启用。
+
 ## 构建
 
-```powershell
-$env:ANDROID_HOME="D:\Android"
-& D:\gradle\gradle-8.13\bin\gradle.bat -p "G:\求索影音" :app:assembleRelease
+需要 JDK 17 + Android SDK（platform 35 / build-tools 35.0.0），路径用环境变量给，不写死在 `gradle.properties` 里：
+
+```bash
+export JAVA_HOME=/path/to/jdk17
+export ANDROID_HOME=/path/to/android-sdk
+gradle -p . :app:assembleRelease
 ```
 
-签名：`keystore.properties`（不入库）+ `qiusuo-release.jks`（不入库）。
+- `gradle.properties` 按 4GB 内存的云主机调的（`-Xmx1792m`、不开并行）；本机内存大可自行调回 `-Xmx3584m`、`org.gradle.parallel=true`。
+- 只打 `arm64-v8a`：libvlc 每个 ABI 的 so 约 38~43MB，双 ABI 的 APK 约 103MB，超过 GitHub 单文件 100MB 上限；1.1.0 起 APK 只支持 64 位手机（约 65MB）。确有 32 位老机需求时，在 `app/build.gradle.kts` 的 `abiFilters` 加回 `armeabi-v7a`，并改用 GitHub Release 附件分发 APK。
+- `libvlc-all:3.6.5` 传递依赖老版 fragment，会触发 lint 致命错误 `InvalidFragmentVersionForActivityResult`，已显式加 `androidx.fragment:fragment-ktx:1.8.5` 覆盖。
+- 签名：`keystore.properties`（不入库）+ `qiusuo-release.jks`（不入库）。
+
+## 测试
+
+```bash
+javac -encoding UTF-8 -d out/domain app/src/main/java/com/qiusuo/media/domain/{UpdateGuard,UpdatePolicy,UpdateProgressPolicy,OverlayReadyPolicy,MediaDecodePolicy,CacheBudgetPolicy,MediaClassifyPolicy,WebOverlayPolicy}.java
+javac -encoding UTF-8 -cp out/domain -d out/domain tests/MediaDomainPolicyTest.java
+java -cp out/domain com.qiusuo.media.domain.MediaDomainPolicyTest
+```
+
+当前 145 项全过（输出见 `tests/test-output.txt`）。
 
 ## 发版
 

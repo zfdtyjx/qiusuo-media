@@ -14,8 +14,13 @@ android {
         applicationId = "com.qiusuo.media"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
+        ndk {
+            // 只打 arm64-v8a：libvlc 每个 ABI 的 so 就有 38~43MB，双 ABI 合计约 103MB 超过 GitHub 单文件 100MB 上限；
+            // 现在的安卓手机基本都是 arm64。确有 32 位老机需求时，自行加回 "armeabi-v7a" 并改用 GitHub Release 附件分发。
+            abiFilters.addAll(listOf("arm64-v8a"))
+        }
     }
 
     signingConfigs {
@@ -53,7 +58,7 @@ android {
         buildConfig = true
     }
     packaging {
-        resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}")
+        resources.excludes += setOf("/META-INF/{AL2.0,LGPL2.1}", "/META-INF/DEPENDENCIES", "/META-INF/LICENSE*", "/META-INF/NOTICE*")
     }
 }
 
@@ -79,4 +84,9 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+
+    // 开源兜底引擎：VideoLAN libVLC 3.6.5（LGPL-2.1+），Maven Central 发布物
+    implementation("org.videolan.android:libvlc-all:3.6.5")
+    // libvlc 传递依赖 legacy-support-v4 带入老版 fragment(1.2.x)，会触发 lint 致命错误 InvalidFragmentVersionForActivityResult
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
 }

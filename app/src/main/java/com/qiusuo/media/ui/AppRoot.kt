@@ -78,6 +78,7 @@ import com.qiusuo.media.AppViewModel
 import com.qiusuo.media.BuildConfig
 import com.qiusuo.media.Prefs
 import com.qiusuo.media.ProgressUi
+import com.qiusuo.media.domain.MediaDecodePolicy
 import com.qiusuo.media.data.MediaItem
 import com.qiusuo.media.data.PlayMode
 import com.qiusuo.media.data.SortBy
@@ -92,6 +93,9 @@ private val tabs = listOf("首页", "本地库", "在线", "队列", "我的")
 fun AppRoot(vm: AppViewModel) {
     var tab by remember { mutableStateOf(0) }
     var settingsOpen by remember { mutableStateOf(false) }
+
+    // 框架第 10 条：UI 首帧就绪握手，10 秒内调用则确认 web.json 覆盖层生效
+    LaunchedEffect(Unit) { vm.appReady() }
 
     BackHandler(enabled = vm.showVideo) { vm.closeVideo() }
     BackHandler(enabled = !vm.showVideo && settingsOpen) { settingsOpen = false }
@@ -374,7 +378,7 @@ private fun MediaRow(vm: AppViewModel, m: MediaItem, onClick: () -> Unit) {
                 append(fmtDuration(m.durationMs))
                 if (m.folder.isNotBlank()) append(" · ").append(m.folder)
                 append(" · ").append(vm.sourceLabel(m))
-                if (m.engine == "MPV") append(" · 需 MPV 引擎")
+                if (MediaDecodePolicy.engineOf(m.engine) == MediaDecodePolicy.ENGINE_VLC) append(" · VLC 引擎")
             }
             Text(sub, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -525,7 +529,7 @@ private fun MineScreen(vm: AppViewModel, onOpenSettings: () -> Unit) {
         }
         item {
             Text(
-                "开源许可：AndroidX Media3（Apache-2.0）· OkHttp（Apache-2.0）· Coil（Apache-2.0）\n在线内容版权归原作者，许可证以原站为准。",
+                "开源许可：AndroidX Media3（Apache-2.0）· VideoLAN libVLC 3.6.5（LGPL-2.1+）· OkHttp（Apache-2.0）· Coil（Apache-2.0）\n在线内容版权归原作者，许可证以原站为准。",
                 fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)
             )
         }
@@ -617,7 +621,7 @@ private fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             item { GroupTitle("关于") }
             item {
                 Text(
-                    "求索影音 1.0.0 · 音视频一体播放器\n主引擎 Media3 ExoPlayer；AVI/WMV/RMVB/APE 需 libmpv 引擎，当前版本仅标记不硬扛。\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json，资源热更新 web.json。",
+                    "求索影音 1.1.0 · 音视频一体播放器\n双引擎：Media3 ExoPlayer（硬解优先）+ VideoLAN libVLC 3.6.5（开源兜底：AVI/WMV/ASF/RM/RMVB/APE、图形字幕、ExoPlayer 解码失败自动切换）\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json，资源热更新 web.json（覆盖层 10 秒未就绪自动回滚）。",
                     fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)
                 )
             }

@@ -1,0 +1,158 @@
+== MediaDecodePolicy: 容器识别 ==
+  PASS  mp4 → MP4
+  PASS  m4a → MP4
+  PASS  mkv → MKV
+  PASS  m2ts → MPEG_TS
+  PASS  rmvb → REAL_MEDIA
+  PASS  wmv → ASF
+  PASS  ape → APE
+  PASS  无扩展名 → UNKNOWN
+  PASS  空名 → UNKNOWN
+== MediaDecodePolicy: 文件头魔数 ==
+  PASS  ftyp → MP4
+  PASS  EBML → MKV
+  PASS  FLV → FLV
+  PASS  RIFF/WAVE → WAV
+  PASS  RIFF/AVI → AVI
+  PASS  ASF → ASF
+  PASS  .RMF → REAL_MEDIA
+  PASS  fLaC → FLAC
+  PASS  OggS → OGG
+  PASS  ID3 → MP3
+  PASS  PNG → UNKNOWN
+  PASS  字节不足 → UNKNOWN
+== MediaDecodePolicy: 编码归一 ==
+  PASS  avc1.64001f → H264
+  PASS  V_MPEG4/ISO/AVC → H264
+  PASS  hev1.1.6 → HEVC
+  PASS  V_MPEGH/ISO/HEVC → HEVC
+  PASS  vp09 → VP9
+  PASS  av01 → AV1
+  PASS  mp4v → MPEG4
+  PASS  WMV3 → WMV
+  PASS  RV40 → REAL_VIDEO
+  PASS  mp4a.40.2 → AAC
+  PASS  ac-3 → AC3
+  PASS  ec-3 → EAC3
+  PASS  dca → DTS
+  PASS  A_OPUS → OPUS
+  PASS  A_VORBIS → VORBIS
+  PASS  wmapro → WMA
+  PASS  subrip → SRT
+  PASS  hdmv_pgs_subtitle → PGS 且是图形字幕
+  PASS  ass 不是图形字幕
+== MediaDecodePolicy: 双引擎路由 ==
+  PASS  MP4 + H264 + AAC → EXO
+  PASS  MKV + HEVC + DTS → EXO
+  PASS  TS + H264 + AC3 → EXO
+  PASS  FLV + H264 + AAC → EXO
+  PASS  AVI → VLC（容器不在 ExoPlayer 列表）
+  PASS  WMV/ASF → VLC
+  PASS  RMVB → VLC
+  PASS  APE → VLC
+  PASS  MP4 内 WMV 视频轨 → VLC
+  PASS  MKV 内 RV40 → VLC
+  PASS  MP4 内 WMA 音轨 → VLC
+  PASS  只有 PGS 图形字幕 → VLC
+  PASS  未知容器先试 EXO
+  PASS  EXO 失败回退 VLC
+  PASS  VLC 失败无更多引擎
+== MediaDecodePolicy: 引擎标记归一化（兼容 1.0.0 旧数据） ==
+  PASS  EXO → EXO
+  PASS  VLC → VLC
+  PASS  旧 MPV 标记 → VLC
+  PASS  小写 vlc → VLC
+  PASS  空 → EXO
+  PASS  未知标记 → EXO
+  PASS  engineLabel: VLC
+  PASS  engineLabel: EXO
+== WebOverlayPolicy: 热更新准入（框架第 11 条） ==
+  PASS  https 放行
+  PASS  http 拒收
+  PASS  file:// 拒收
+  PASS  空地址拒收
+  PASS  正常 JSON 通过
+  PASS  含 .. 路径穿越拒收
+  PASS  含 file:// 拒收
+  PASS  含 javascript: 拒收
+  PASS  空内容拒收
+  PASS  超过 64KB 拒收
+  PASS  白名单键 version 允许
+  PASS  白名单键 mediaSources 允许
+  PASS  白名单键 playDefaults 允许
+  PASS  未知键 nativeLib 拒收
+  PASS  未知键 dex 拒收
+== CacheBudgetPolicy: 额度与收纳 ==
+  PASS  额度取配置上限 8GB
+  PASS  磁盘紧张时额度被压缩为 1GB
+  PASS  磁盘无空间时额度为 0
+  PASS  配置为 0 时额度为 0
+  PASS  正常收纳放行
+  PASS  0 字节拒绝
+  PASS  小于 64KB 拒绝
+  PASS  超出总额度拒绝
+  PASS  磁盘剩余扣除保留后不够拒绝
+  PASS  恰好等于额度可收纳
+== CacheBudgetPolicy: 淘汰计划 ==
+  PASS  按最久未用先淘汰且跳过固定/播放中
+  PASS  额度够时不需要淘汰（空清单）
+  PASS  只剩固定和播放中时腾不出返回 null
+  PASS  需腾空间超过全部可淘汰时返回 null
+  PASS  非法大小返回 null
+== CacheBudgetPolicy: 完成校验 ==
+  PASS  大小与 SHA-256 一致通过
+  PASS  SHA-256 大写也通过
+  PASS  大小不一致拒绝
+  PASS  SHA-256 不一致拒绝
+  PASS  缺预期 SHA-256 拒绝
+  PASS  缺实际 SHA-256 拒绝
+  PASS  非 64 位哈希拒绝
+  PASS  合法 SHA-256 判定
+== MediaClassifyPolicy: 归类 ==
+  PASS  有视频轨 → 视频
+  PASS  仅音频轨 → 音乐
+  PASS  无轨道 → 未知
+  PASS  视频 4 分钟 → 短视频
+  PASS  视频 10 分钟 → 短片
+  PASS  视频 60 分钟 → 中长片
+  PASS  视频 90 分钟整 → 中长片
+  PASS  视频 120 分钟 → 长片
+  PASS  时长 0 → 时长未知
+  PASS  音频 20 秒 → 短音效
+  PASS  音频 3 分钟 → 短曲
+  PASS  音频 6 分钟 → 常规歌曲
+  PASS  音频 10 分钟 → 长曲
+== MediaClassifyPolicy: 画质/格式/字幕 ==
+  PASS  3840x2160 → 4K
+  PASS  1920x1080 → 1080P
+  PASS  竖屏 1080x1920 → 1080P
+  PASS  1280x720 → 720P
+  PASS  7680x4320 → 8K
+  PASS  640x480 → 480P
+  PASS  320x240 → 低清
+  PASS  宽高 0 → 空标签
+  PASS  FLAC 无损
+  PASS  MP3 有损
+  PASS  APE 无损
+  PASS  字幕扩展名判定
+  PASS  lang: xxx.zh.srt → zh
+  PASS  lang: xxx.chs.ass → zh
+  PASS  lang: xxx.cht.srt → zh-Hant
+  PASS  lang: xxx.en.vtt → en
+  PASS  lang: 无语言后缀 → 空
+== MediaClassifyPolicy: 检索归一化 ==
+  PASS  英文/符号归一含词元
+  PASS  中文逐字切分
+  PASS  搜 周杰伦 晴天 命中
+  PASS  搜 晴天 单词命中
+  PASS  搜 杰伦 部分命中
+  PASS  搜 林俊杰 不命中
+  PASS  英文大小写无关
+  PASS  空查询不命中
+  PASS  视频多词检索命中
+  PASS  视频中文标签命中
+  PASS  命中标题自动猜测：01. 晴天 [FLAC].flac
+  PASS  标题猜测去 (HDR)：Big Buck Bunny (HDR).mp4
+  PASS  标题猜测保留年份：2008 Big Buck Bunny.mp4
+  PASS  basename 去目录与扩展名
+== 结果：通过 145，失败 0 ==

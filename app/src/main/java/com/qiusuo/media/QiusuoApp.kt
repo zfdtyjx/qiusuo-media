@@ -30,6 +30,8 @@ object Prefs {
     const val KEY_CACHE_MAX_MB = "cache_max_mb"
     const val KEY_AUTO_UPDATE = "auto_check_update"
     const val KEY_WEB_VERSION = "web_content_version"
+    const val KEY_WEB_PENDING = "web_overlay_pending"
+    const val KEY_WEB_ROLLBACKS = "web_overlay_rollbacks"
 
     fun init(context: Context) {
         sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -66,4 +68,14 @@ object Prefs {
     var webContentVersion: Int
         get() = sp.getInt(KEY_WEB_VERSION, 0)
         set(v) = sp.edit().putInt(KEY_WEB_VERSION, v).apply()
+
+    /** 资源覆盖层已写入、还没等到 UI 的 appReady 握手（框架第 10 条）。 */
+    var webOverlayPending: Boolean
+        get() = sp.getBoolean(KEY_WEB_PENDING, false)
+        set(v) = sp.edit().putBoolean(KEY_WEB_PENDING, v).apply()
+
+    /** 覆盖层 10 秒未就绪被回滚的累计次数。 */
+    var webOverlayRollbacks: Int
+        get() = sp.getInt(KEY_WEB_ROLLBACKS, 0)
+        set(v) = sp.edit().putInt(KEY_WEB_ROLLBACKS, v).apply()
 }

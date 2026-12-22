@@ -3,6 +3,7 @@ package com.qiusuo.media
 import android.app.Application
 import android.content.ComponentName
 import android.net.Uri
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,6 +13,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -26,16 +28,19 @@ import com.qiusuo.media.data.SortBy
 import com.qiusuo.media.domain.HttpResumable
 import com.qiusuo.media.domain.MediaClassifyPolicy
 import com.qiusuo.media.domain.MediaDecodePolicy
+import com.qiusuo.media.domain.OverlayReadyPolicy
 import com.qiusuo.media.domain.UpdateGuard
 import com.qiusuo.media.domain.UpdatePolicy
 import com.qiusuo.media.domain.UpdateProgressPolicy
 import com.qiusuo.media.online.ArchiveOrg
 import com.qiusuo.media.playback.PlaybackService
+import com.qiusuo.media.playback.VlcEngine
 import com.qiusuo.media.update.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
 
 /** 更新/缓存进度面板状态。 */
@@ -78,6 +83,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var showVideo by mutableStateOf(false)
     var speed by mutableStateOf(1.0f)
 
+    // ---------- 双引擎状态 ----------
+    /** 当前这条是不是 VLC 开源兜底引擎在放（false = Media3 ExoPlayer）。 */
+    var usingVlc by mutableStateOf(false)
+    private var vlc: VlcEngine? = null
+    private var vlcIndex = 0
+
     // ---------- 在线状态 ----------
     var onlineQuery by mutableStateOf("")
     var onlineVideo by mutableStateOf(true)
@@ -94,14 +105,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
+            if (usingVlc) return
             isPlaying = player.isPlaying
             duration = if (player.duration > 0) player.duration else 0L
             val md = player.currentMediaItem
             playingId = md?.mediaId?.toLongOrNull() ?: -1L
         }
+
+        /** ExoPlayer 运行时解码失败 → 按 MediaDecodePolicy.fallback 自动切 VLC 开源引擎续播。 */
+        override fun onPlayerError(error: PlaybackException) {
+            if (usingVlc) return
+            val fb = MediaDecodePolicy.fallback(MediaDecodePolicy.ENGINE_EXO) ?: return
+            val cur = queueItems.firstOrNull { it.id == playingId }
+            if (cur == null) {
+                toast = "播放失败：${error.errorCodeName}"
+                return
+            }
+            val idx = queueItems.indexOf(cur).coerceAtLeast(0)
+            toast = "ExoPlayer 解不了（${error.errorCodeName}），已自动切到 ${MediaDecodePolicy.engineLabel(fb)} 续播"
+            startVlc(queueItems, idx)
+        }
     }
 
+    // 资源覆盖层状态（声明在 init 之前，避免初始化顺序错误）
+    private var overlayStartAt = 0L
+    private var uiReady = false
+
     init {
+        if (Prefs.webOverlayPending) overlayStartAt = SystemClock.elapsedRealtime()
         refresh()
         val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
         future = MediaController.Builder(app, token).buildAsync()
@@ -235,19 +266,117 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return builder.build()
     }
 
+    /** 统一入口：按条目的 engine 字段（EXO / VLC）分派到两个引擎，队列锁定点播时的分类排序。 */
     fun playFrom(list: List<MediaItem>, index: Int) {
-        val c = controller ?: run { toast = "播放器还没连上，稍后再试"; return }
         if (list.isEmpty()) return
         val safeIndex = index.coerceIn(0, list.size - 1)
         queueItems = list
+        val item = list[safeIndex]
+        if (MediaDecodePolicy.ENGINE_VLC == MediaDecodePolicy.engineOf(item.engine)) {
+            startVlc(list, safeIndex)
+        } else {
+            startExo(list, safeIndex)
+        }
+    }
+
+    private fun startExo(list: List<MediaItem>, index: Int) {
+        val c = controller ?: run { toast = "播放器还没连上，稍后再试"; return }
+        if (usingVlc) {
+            usingVlc = false
+            runCatching { vlc?.stop() }
+        }
+        val item = list[index]
         val mediaItems = list.map { toMedia3(it) }
-        c.setMediaItems(mediaItems, safeIndex, 0L)
+        c.setMediaItems(mediaItems, index, 0L)
         applyPlayMode(playMode)
         c.prepare()
         c.play()
-        playingTitle = list[safeIndex].title
-        playingKind = list[safeIndex].kind
+        playingId = item.id
+        playingTitle = item.title
+        playingKind = item.kind
+        position = 0L
     }
+
+    private fun startVlc(list: List<MediaItem>, index: Int) {
+        val item = list[index]
+        usingVlc = true
+        vlcIndex = index
+        runCatching { controller?.pause() }
+        runCatching { controller?.clearMediaItems() }
+        playingId = item.id
+        playingTitle = item.title
+        playingKind = item.kind
+        position = 0L
+        duration = if (item.durationMs > 0) item.durationMs else 0L
+        try {
+            val e = ensureVlc()
+            e.play(item.path, item.subtitlePath)
+            e.setRate(speed)
+        } catch (t: Throwable) {
+            usingVlc = false
+            isPlaying = false
+            toast = "VLC 引擎启动失败：${t.message}"
+        }
+    }
+
+    private fun ensureVlc(): VlcEngine {
+        return vlc ?: VlcEngine(getApplication()).also { e ->
+            e.callback = object : VlcEngine.Callback {
+                override fun onPlayingChanged(playing: Boolean) {
+                    if (usingVlc) isPlaying = playing
+                }
+
+                override fun onEnded() {
+                    if (!usingVlc) return
+                    isPlaying = false
+                    vlcAdvance(auto = true)
+                }
+
+                override fun onError(message: String) {
+                    if (!usingVlc) return
+                    toast = message
+                    isPlaying = false
+                    if (playMode != PlayMode.LOOP_ONE) vlcAdvance(auto = true)
+                }
+            }
+            vlc = e
+        }
+    }
+
+    /** VLC 引擎的“下一条”：照样遵守 顺序 / 列表循环 / 单曲循环 / 随机 四种播放模式。 */
+    private fun vlcAdvance(auto: Boolean) {
+        val q = queueItems
+        if (q.isEmpty()) return
+        val cur = vlcIndex.coerceIn(0, q.size - 1)
+        val nextIdx: Int = when (playMode) {
+            PlayMode.LOOP_ONE -> if (auto) cur else (cur + 1) % q.size
+            PlayMode.SHUFFLE -> if (q.size == 1) 0 else {
+                var r = cur
+                while (r == cur) r = (0 until q.size).random()
+                r
+            }
+            PlayMode.LOOP_ALL -> (cur + 1) % q.size
+            PlayMode.ORDER -> if (cur + 1 < q.size) cur + 1 else -1
+        }
+        if (nextIdx < 0) {
+            runCatching { vlc?.stop() }
+            isPlaying = false
+            position = duration
+            return
+        }
+        playFrom(q, nextIdx)
+    }
+
+    /** 视频页把 VLCVideoLayout 交给 VLC 引擎；切回 ExoPlayer 或离开页面时调用 detachVlcView。 */
+    fun attachVlcView(layout: VLCVideoLayout) {
+        vlc?.attachView(layout)
+    }
+
+    fun detachVlcView() {
+        vlc?.detachView()
+    }
+
+    fun engineLabel(): String = if (usingVlc) "VLC 开源引擎" else "ExoPlayer"
 
     fun playSingle(item: MediaItem) {
         playFrom(listOf(item), 0)
@@ -262,13 +391,35 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun togglePlay() {
+        if (usingVlc) {
+            vlc?.toggle()
+            return
+        }
         val c = controller ?: return
         if (c.isPlaying) c.pause() else c.play()
     }
 
-    fun next() { controller?.seekToNextMediaItem() }
-    fun previous() { controller?.seekToPreviousMediaItem() }
-    fun seekTo(ms: Long) { controller?.seekTo(ms) }
+    fun next() {
+        if (usingVlc) vlcAdvance(auto = false) else controller?.seekToNextMediaItem()
+    }
+
+    fun previous() {
+        if (usingVlc) {
+            if ((vlc?.positionMs() ?: 0L) > 3000L) {
+                vlc?.seekTo(0L)
+                return
+            }
+            val q = queueItems
+            if (q.isEmpty()) return
+            playFrom(q, (vlcIndex - 1 + q.size) % q.size)
+            return
+        }
+        controller?.seekToPreviousMediaItem()
+    }
+
+    fun seekTo(ms: Long) {
+        if (usingVlc) vlc?.seekTo(ms) else controller?.seekTo(ms)
+    }
 
     fun usePlayMode(mode: PlayMode) {
         playMode = mode
@@ -288,7 +439,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun useSpeed(v: Float) {
         speed = v
-        controller?.setPlaybackSpeed(v)
+        if (usingVlc) vlc?.setRate(v) else controller?.setPlaybackSpeed(v)
     }
 
     fun currentItem(): MediaItem? = items.firstOrNull { it.id == playingId }
@@ -300,6 +451,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             var lastSkipItem = -1L
             while (true) {
                 delay(400)
+                checkWebOverlayTimeout()
+                if (usingVlc) {
+                    val v = vlc ?: continue
+                    position = v.positionMs()
+                    val len = v.durationMs()
+                    if (len > 0) duration = len
+                    val playingNow = v.isPlaying()
+                    if (isPlaying != playingNow) isPlaying = playingNow
+                    // 片头片尾跳过（VLC 引擎路径，规则同 ExoPlayer）
+                    if (Prefs.skipEnabled && playingNow && playingKind == 2 && duration > 0) {
+                        val intro = Prefs.introSkipSec * 1000L
+                        val outro = Prefs.outroSkipSec * 1000L
+                        if (intro > 0 && position < intro && lastSkipItem != playingId) {
+                            v.seekTo(intro)
+                            lastSkipItem = playingId
+                        } else if (outro > 0 && duration - position <= outro && duration > intro + outro) {
+                            vlcAdvance(auto = true)
+                            lastSkipItem = -1L
+                        }
+                    }
+                    continue
+                }
                 val c = controller ?: continue
                 position = if (c.currentPosition > 0) c.currentPosition else 0L
                 duration = if (c.duration > 0) c.duration else 0L
@@ -326,6 +499,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             }
+        }
+    }
+
+    // ---------- 资源覆盖层（框架第 10 条：appReady 握手 + 10 秒超时回滚） ----------
+
+
+    /** UI 首帧就绪握手；10 秒内调用则确认 web.json 覆盖层生效。 */
+    fun appReady() {
+        uiReady = true
+        if (!Prefs.webOverlayPending) return
+        if (OverlayReadyPolicy.shouldMarkReady(true, true)) confirmOverlayReady()
+    }
+
+    private fun confirmOverlayReady() {
+        val ver = runCatching { Updater.webConfig(getApplication())?.optInt("version", 0) ?: 0 }.getOrDefault(0)
+        Prefs.webContentVersion = ver
+        Prefs.webOverlayPending = false
+    }
+
+    private fun checkWebOverlayTimeout() {
+        if (!Prefs.webOverlayPending) return
+        val elapsed = SystemClock.elapsedRealtime() - overlayStartAt
+        if (OverlayReadyPolicy.shouldRollback(true, false, elapsed)) {
+            Updater.rollbackWebConfig(getApplication())
+            Prefs.webOverlayPending = false
+            Prefs.webOverlayRollbacks = Prefs.webOverlayRollbacks + 1
+            toast = "资源覆盖层 10 秒内未就绪，已回滚到内置配置"
         }
     }
 
@@ -372,7 +572,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 path = resolved.streamUrl,
                 container = resolved.ext,
                 durationBucket = MediaClassifyPolicy.durationBucket(0, if (resolved.video) 2 else 1),
-                engine = MediaDecodePolicy.ENGINE_EXO,
+                engine = MediaDecodePolicy.route(MediaDecodePolicy.containerOf("x." + resolved.ext), "", "", false),
                 searchBlob = MediaClassifyPolicy.searchBlob(resolved.title, resolved.creator)
             )
             val saved = withContext(Dispatchers.IO) {
@@ -476,10 +676,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     if (manual) toast = "已是最新版本 ${BuildConfig.VERSION_NAME}"
                 }
-                // 资源热更新（源配置/分类/默认参数）
-                val webVer = Updater.syncWebConfig(getApplication())
+                // 资源热更新（源配置/分类/默认参数）：只拉解释型 JSON，写入后标记 pending
+                val webVer = Updater.syncWebConfig(getApplication(), Prefs.webContentVersion)
                 if (webVer != null && webVer > Prefs.webContentVersion) {
-                    Prefs.webContentVersion = webVer
+                    Prefs.webOverlayPending = true
+                    overlayStartAt = SystemClock.elapsedRealtime()
+                    if (uiReady) confirmOverlayReady()   // UI 已就绪，直接握手成功；否则等 appReady()，10 秒不握手就回滚
+                    else toast = "已拉取资源热更新 v$webVer"
                 }
             } catch (e: Exception) {
                 if (manual) toast = "检查更新失败：${e.message}"
@@ -519,8 +722,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun dismissProgress() { progress = null }
 
     fun webConfigNote(): String {
+        if (Prefs.webOverlayPending) return "资源覆盖层待握手"
         val o = Updater.webConfig(getApplication()) ?: return "未拉取过资源包"
-        return "资源版本 ${o.optInt("version", 0)}"
+        val rb = if (Prefs.webOverlayRollbacks > 0) " · 已回滚 ${Prefs.webOverlayRollbacks} 次" else ""
+        return "资源版本 ${o.optInt("version", 0)}$rb"
     }
 
     fun suggestionFor(model: String): String = MediaClassifyPolicy.guessTitle(model)
@@ -530,6 +735,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         super.onCleared()
+        runCatching { vlc?.release() }
         runCatching { controller?.release() }
         runCatching { future.cancel(true) }
     }

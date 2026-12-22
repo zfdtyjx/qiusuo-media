@@ -2,15 +2,19 @@ package com.qiusuo.media.domain;
 
 /**
  * 解码路由策略（纯 Java，无 Android 依赖）。
- * EXO = Media3 ExoPlayer（默认，硬解优先）；MPV = libmpv 兜底（当前版本未打包 libmpv，路由为 MPV 的条目提示不支持）。
+ * EXO = Media3 ExoPlayer（默认，硬解优先、可走 MediaSession 后台播放）；
+ * VLC = VideoLAN libVLC 3.6.5 开源兜底引擎（LGPL-2.1+，随 APK 打包，见 playback/VlcEngine.kt）。
  * 依据 Media3 官方“支持的格式”文档：原生容器含 MP4/M4A/FMP4、WebM、Matroska、MP3、Ogg、WAV、MPEG-TS、
- * MPEG-PS、FLV、ADTS、FLAC、AMR；AVI、ASF/WMV/WMA、RealMedia、APE 不在列表内。
+ * MPEG-PS、FLV、ADTS、FLAC、AMR；AVI、ASF/WMV/WMA、RealMedia、APE 不在列表内 → 直接路由 VLC。
+ * ExoPlayer 运行时解码失败也会由 MediaDecodePolicy.fallback("EXO") 自动切到 VLC。
  */
 public final class MediaDecodePolicy {
     private MediaDecodePolicy() { }
 
     public static final String ENGINE_EXO = "EXO";
-    public static final String ENGINE_MPV = "MPV";
+    public static final String ENGINE_VLC = "VLC";
+    /** 1.0.0 存进数据库的旧标记，读出来统一折算为 VLC。 */
+    public static final String LEGACY_MPV = "MPV";
 
     public enum Container {
         MP4, MKV, WEBM, MPEG_TS, FLV, MPEG_PS, OGG, MP3, FLAC, WAV, AAC_ADTS, AMR,
@@ -154,18 +158,33 @@ public final class MediaDecodePolicy {
 
     public static String route(Container container, String rawVideoCodec, String rawAudioCodec, boolean hasImageSubtitle) {
         if (container == null || container == Container.UNKNOWN) return ENGINE_EXO;
-        if (!exoContainerSupported(container)) return ENGINE_MPV;
+        if (!exoContainerSupported(container)) return ENGINE_VLC;
         String v = normalizeVideoCodec(rawVideoCodec);
-        if (v.length() > 0 && !exoVideoCodecSupported(v)) return ENGINE_MPV;
+        if (v.length() > 0 && !exoVideoCodecSupported(v)) return ENGINE_VLC;
         String a = normalizeAudioCodec(rawAudioCodec);
-        if (a.length() > 0 && !exoAudioCodecSupported(a)) return ENGINE_MPV;
-        if (hasImageSubtitle) return ENGINE_MPV;
+        if (a.length() > 0 && !exoAudioCodecSupported(a)) return ENGINE_VLC;
+        if (hasImageSubtitle) return ENGINE_VLC;
         return ENGINE_EXO;
     }
 
     public static String fallback(String failedEngine) {
-        if (ENGINE_EXO.equals(failedEngine)) return ENGINE_MPV;
+        if (ENGINE_EXO.equals(failedEngine)) return ENGINE_VLC;
         return null;
+    }
+
+    /** 把数据库里的引擎标记归一化：只认 EXO，其余（VLC / 1.0.0 的旧 MPV 标记）都按 VLC 处理。 */
+    public static String engineOf(String raw) {
+        if (raw == null) return ENGINE_EXO;
+        String e = raw.trim().toUpperCase();
+        if (e.length() == 0) return ENGINE_EXO;
+        if (ENGINE_VLC.equals(e) || LEGACY_MPV.equals(e)) return ENGINE_VLC;
+        if (ENGINE_EXO.equals(e)) return ENGINE_EXO;
+        return ENGINE_EXO;
+    }
+
+    /** 给界面显示用的引擎名。 */
+    public static String engineLabel(String raw) {
+        return ENGINE_VLC.equals(engineOf(raw)) ? "VLC 开源引擎" : "ExoPlayer";
     }
 
     /** 文件头魔数识别，防“改后缀”误判；无法判断返回 UNKNOWN。 */
