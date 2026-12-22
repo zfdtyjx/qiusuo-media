@@ -1,0 +1,721 @@
+package com.qiusuo.media.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.QueueMusic
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.qiusuo.media.AppViewModel
+import com.qiusuo.media.BuildConfig
+import com.qiusuo.media.Prefs
+import com.qiusuo.media.ProgressUi
+import com.qiusuo.media.data.MediaItem
+import com.qiusuo.media.data.PlayMode
+import com.qiusuo.media.data.SortBy
+import com.qiusuo.media.update.Updater
+import kotlinx.coroutines.delay
+import java.util.Locale
+
+private val tabs = listOf("首页", "本地库", "在线", "队列", "我的")
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppRoot(vm: AppViewModel) {
+    var tab by remember { mutableStateOf(0) }
+    var settingsOpen by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = vm.showVideo) { vm.closeVideo() }
+    BackHandler(enabled = !vm.showVideo && settingsOpen) { settingsOpen = false }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            Column {
+                MiniPlayer(vm, onOpen = { if (vm.playingKind == 2) vm.showVideo = true })
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+                    tabs.forEachIndexed { i, label ->
+                        NavigationBarItem(
+                            selected = tab == i,
+                            onClick = { tab = i },
+                            icon = {
+                                Icon(
+                                    when (i) {
+                                        0 -> Icons.Filled.Home
+                                        1 -> Icons.Filled.VideoLibrary
+                                        2 -> Icons.Filled.Public
+                                        3 -> Icons.Filled.QueueMusic
+                                        else -> Icons.Filled.Person
+                                    },
+                                    contentDescription = label
+                                )
+                            },
+                            label = { Text(label, fontSize = 11.sp) }
+                        )
+                    }
+                }
+            }
+        }
+    ) { pad ->
+        Box(Modifier.fillMaxSize().padding(pad)) {
+            when (tab) {
+                0 -> HomeScreen(vm, onGoLibrary = { tab = 1 }, onGoOnline = { tab = 2 })
+                1 -> LibraryScreen(vm)
+                2 -> OnlineScreen(vm)
+                3 -> QueueScreen(vm)
+                else -> MineScreen(vm, onOpenSettings = { settingsOpen = true })
+            }
+        }
+    }
+
+    if (vm.showVideo) VideoScreen(vm)
+    if (settingsOpen) SettingsScreen(vm) { settingsOpen = false }
+    vm.progress?.let { ProgressDialog(it) }
+    vm.newVersion?.let { UpdateDialog(vm, it) }
+
+    val t = vm.toast
+    if (t.isNotBlank()) {
+        LaunchedEffect(t) {
+            delay(2600)
+            vm.clearToast()
+        }
+        Box(Modifier.fillMaxSize().padding(bottom = 96.dp), contentAlignment = Alignment.BottomCenter) {
+            Surface(
+                color = Color(0xE6202020),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.padding(horizontal = 24.dp)
+            ) {
+                Text(
+                    t,
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            }
+        }
+    }
+
+    if (vm.scanning) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(top = 12.dp)) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(vm.scanMsg.ifBlank { "正在扫描…" }, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+// ---------------- 首页 ----------------
+
+@Composable
+private fun HomeScreen(vm: AppViewModel, onGoLibrary: () -> Unit, onGoOnline: () -> Unit) {
+    val videos = vm.count(2)
+    val audios = vm.count(1)
+    val recents = (vm.recents(2) + vm.recents(1)).sortedByDescending { it.lastPlayed }.take(12)
+
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("求索影音", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Text("本地视频 · 本地音乐 · 开源在线 · 离线缓存", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = onGoOnline) { Text("在线资源") }
+            }
+        }
+        item {
+            Card(
+                Modifier.fillMaxWidth().padding(top = 8.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    StatCell("视频", "$videos", Modifier.weight(1f))
+                    StatCell("音乐", "$audios", Modifier.weight(1f))
+                    StatCell("缓存", "${vm.items.count { it.sourceType == 2 }}", Modifier.weight(1f))
+                }
+            }
+        }
+        item {
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(onClick = { vm.scan() }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
+                    Icon(Icons.Filled.Refresh, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("扫描本地")
+                }
+                Button(onClick = onGoLibrary, modifier = Modifier.weight(1f), shape = RoundedCornerShape(12.dp)) {
+                    Icon(Icons.Filled.VideoLibrary, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("本地库")
+                }
+            }
+        }
+        if (recents.isNotEmpty()) {
+            item { SectionTitle("继续播放") }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(recents) { m ->
+                        ContinueCard(m) { vm.playSingle(m) }
+                    }
+                }
+            }
+        }
+        item { SectionTitle("功能入口") }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant), shape = RoundedCornerShape(14.dp)) {
+                Column {
+                    MenuRow(if (vm.kindTab == 2) Icons.Filled.VideoLibrary else Icons.Filled.MusicNote,
+                        "本地视频 / 音乐", "按时长、清晰度、格式分类，分类内顺序连播", onGoLibrary)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MenuRow(Icons.Filled.Public, "开源在线资源", "Internet Archive 的 CC/公共领域条目", onGoOnline)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MenuRow(Icons.Filled.Cloud, "离线缓存", "缓存到本地，断网也能看能听", onGoLibrary)
+                }
+            }
+        }
+        item {
+            Text(
+                "只收录明确标注 Creative Commons / 公共领域的开源内容；缓存仅供个人离线收听收看，不提供导出分享。",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(value, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun ContinueCard(m: MediaItem, onClick: () -> Unit) {
+    Card(
+        Modifier.width(160.dp).clickable { onClick() },
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Text(if (m.isVideo) "视频" else "音乐", fontSize = 10.sp, color = MaterialTheme.colorScheme.primary)
+            Text(m.title, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+            Text(fmtDuration(m.durationMs), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+// ---------------- 本地库 ----------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LibraryScreen(vm: AppViewModel) {
+    val list = vm.libraryList()
+    var sortMenu by remember { mutableStateOf(false) }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(selected = vm.kindTab == 2, onClick = { vm.kindTab = 2; vm.catDim = "all"; vm.catValue = "" }, label = { Text("视频") })
+            Spacer(Modifier.width(8.dp))
+            FilterChip(selected = vm.kindTab == 1, onClick = { vm.kindTab = 1; vm.catDim = "all"; vm.catValue = "" }, label = { Text("音乐") })
+            Spacer(Modifier.weight(1f))
+            Box {
+                TextButton(onClick = { sortMenu = true }) { Text("排序：${vm.sortBy.label}", fontSize = 12.sp) }
+                DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                    SortBy.values().forEach { s ->
+                        DropdownMenuItem(text = { Text(s.label) }, onClick = { vm.sortBy = s; sortMenu = false })
+                    }
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = vm.searchQuery,
+            onValueChange = { vm.searchQuery = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            placeholder = { Text("搜索标题、歌手、专辑、文件夹（支持中文单字）", fontSize = 12.sp) },
+            singleLine = true
+        )
+
+        LazyRow(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val cats = vm.categories()
+            items(cats) { c ->
+                FilterChip(
+                    selected = vm.catDim == c.dim && vm.catValue == c.value,
+                    onClick = { vm.catDim = c.dim; vm.catValue = c.value },
+                    label = { Text(c.label, fontSize = 11.sp) }
+                )
+            }
+        }
+
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("${list.size} 个 · ${vm.playMode.label}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { vm.playQueueFromCurrent() }) { Text("从头连播") }
+        }
+
+        if (list.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("这里还是空的", fontSize = 14.sp)
+                    Text("点“扫描本地”把手机里的音视频收进来", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(10.dp))
+                    Button(onClick = { vm.scan() }) { Text("开始扫描") }
+                }
+            }
+        } else {
+            LazyColumn(Modifier.fillMaxSize()) {
+                itemsIndexed(list) { index, m ->
+                    MediaRow(
+                        vm = vm,
+                        m = m,
+                        onClick = {
+                            vm.playFrom(list, index)
+                            if (m.kind == 2) vm.showVideo = true
+                        }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
+                }
+                item { Spacer(Modifier.height(12.dp)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaRow(vm: AppViewModel, m: MediaItem, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(42.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                if (m.isVideo) Icons.Filled.VideoLibrary else Icons.Filled.MusicNote,
+                null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp)
+            )
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Text(m.title, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val sub = buildString {
+                if (m.artist.isNotBlank()) append(m.artist).append(" · ")
+                if (m.qualityTag.isNotBlank()) append(m.qualityTag).append(" · ")
+                append(fmtDuration(m.durationMs))
+                if (m.folder.isNotBlank()) append(" · ").append(m.folder)
+                append(" · ").append(vm.sourceLabel(m))
+                if (m.engine == "MPV") append(" · 需 MPV 引擎")
+            }
+            Text(sub, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        IconButton(onClick = { vm.toggleFavorite(m) }) {
+            Icon(
+                if (m.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                "收藏", tint = if (m.favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+// ---------------- 在线 ----------------
+
+@Composable
+private fun OnlineScreen(vm: AppViewModel) {
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            FilterChip(selected = vm.onlineVideo, onClick = { vm.switchOnlineType(true) }, label = { Text("开源视频") })
+            Spacer(Modifier.width(8.dp))
+            FilterChip(selected = !vm.onlineVideo, onClick = { vm.switchOnlineType(false) }, label = { Text("开源音乐") })
+        }
+        OutlinedTextField(
+            value = vm.onlineQuery,
+            onValueChange = { vm.onlineQuery = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            placeholder = { Text("搜 Internet Archive 的 CC / 公共领域内容", fontSize = 12.sp) },
+            singleLine = true,
+            trailingIcon = {
+                TextButton(onClick = { vm.onlineSearch(vm.onlineQuery) }) { Text("搜索") }
+            }
+        )
+        Text(
+            "来源：Internet Archive（只保留 licenseurl 含 creativecommons / publicdomain 的条目）",
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+        )
+        if (vm.onlineLoading) {
+            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
+        }
+        if (vm.onlineError.isNotBlank()) {
+            Text(vm.onlineError, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp))
+        }
+        LazyColumn(Modifier.fillMaxSize()) {
+            items(vm.onlineResults) { t ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(t.title, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            (if (t.creator.isBlank()) "未知作者" else t.creator) + " · " + licenseShort(t.license),
+                            fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = { vm.playOnline(t) }) { Icon(Icons.Filled.PlayArrow, "播放", tint = MaterialTheme.colorScheme.primary) }
+                    IconButton(onClick = { vm.cacheOnline(t) }) { Icon(Icons.Filled.Cloud, "缓存") }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
+            }
+        }
+    }
+}
+
+private fun licenseShort(license: String): String {
+    if (license.isBlank()) return "许可见原站"
+    if (license.contains("publicdomain")) return "公共领域"
+    val tail = license.substringAfter("licenses/", "by")
+    return "CC " + tail.uppercase(Locale.US).replace("/", " ").trim()
+}
+
+// ---------------- 队列 ----------------
+
+@Composable
+private fun QueueScreen(vm: AppViewModel) {
+    Column(Modifier.fillMaxSize()) {
+        Text("播放队列", fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
+        LazyRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(PlayMode.values().toList()) { m ->
+                FilterChip(selected = vm.playMode == m, onClick = { vm.usePlayMode(m) }, label = { Text(m.label, fontSize = 11.sp) })
+            }
+        }
+        Text(
+            "当前 ${vm.queueItems.size} 条，队列锁定在你点播时的分类排序；列表循环＝一直播下去。",
+            fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+        )
+        if (vm.queueItems.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("还没有播放队列", fontSize = 13.sp) }
+        } else {
+            LazyColumn(Modifier.fillMaxSize()) {
+                itemsIndexed(vm.queueItems) { i, m ->
+                    Row(Modifier.fillMaxWidth().clickable { vm.playFrom(vm.queueItems, i) }.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Text("${i + 1}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(26.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(m.title, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${if (m.isVideo) "视频" else "音乐"} · ${fmtDuration(m.durationMs)}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (m.id == vm.playingId) Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
+                }
+            }
+        }
+    }
+}
+
+// ---------------- 我的 ----------------
+
+@Composable
+private fun MineScreen(vm: AppViewModel, onOpenSettings: () -> Unit) {
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Text("我的", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("求索影音 ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        item {
+            Card(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column {
+                    MenuRow(Icons.Filled.VideoLibrary, "本地媒体", "视频 ${vm.count(2)} 个 · 音乐 ${vm.count(1)} 首", { vm.scan() })
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MenuRow(Icons.Filled.Favorite, "收藏", "视频 ${vm.favorites(2).size} · 音乐 ${vm.favorites(1).size}") { vm.notify("收藏在本地库列表右上角的心形按钮里切换") }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MenuRow(Icons.Filled.Cloud, "离线缓存", "${vm.items.count { it.sourceType == 2 }} 个条目", { vm.notify("在在线页点云朵图标即可缓存到本地") })
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MenuRow(Icons.Filled.CheckCircle, "异常文件", "${vm.abnormal().size} 个（解析不完整）", { vm.notify("异常文件：" + (vm.abnormal().take(3).joinToString("、") { it.title }.ifBlank { "无" })) })
+                }
+            }
+        }
+        item {
+            Card(
+                Modifier.fillMaxWidth().padding(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Column {
+                    MenuRow(Icons.Filled.Refresh, "检查更新", "当前 ${BuildConfig.VERSION_NAME} · 自动检查${if (Prefs.autoCheckUpdate) "已开" else "已关"}", { vm.checkUpdate(true) })
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MenuRow(Icons.Filled.Settings, "设置", "片头片尾跳过、播放模式、缓存", onOpenSettings)
+                }
+            }
+        }
+        item {
+            Text(
+                "开源许可：AndroidX Media3（Apache-2.0）· OkHttp（Apache-2.0）· Coil（Apache-2.0）\n在线内容版权归原作者，许可证以原站为准。",
+                fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)
+            )
+        }
+    }
+}
+
+// ---------------- 设置 ----------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
+    BackHandler { onBack() }
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(
+            title = { Text("设置", fontSize = 16.sp) },
+            navigationIcon = { TextButton(onClick = onBack) { Text("返回") } },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface)
+        )
+        LazyColumn(Modifier.fillMaxSize()) {
+            item { GroupTitle("视频片头片尾跳过") }
+            item {
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("启用自动跳过", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Switch(checked = Prefs.skipEnabled, onCheckedChange = { Prefs.skipEnabled = it; vm.notify("已" + if (it) "开启" else "关闭") })
+                    }
+                    Text("片头跳过：${Prefs.introSkipSec} 秒", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Slider(
+                        value = Prefs.introSkipSec.toFloat(),
+                        onValueChange = { Prefs.introSkipSec = it.toInt() },
+                        valueRange = 0f..180f
+                    )
+                    Text("片尾跳过：${Prefs.outroSkipSec} 秒（剩余时间小于该值时自动跳下一条）", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Slider(
+                        value = Prefs.outroSkipSec.toFloat(),
+                        onValueChange = { Prefs.outroSkipSec = it.toInt() },
+                        valueRange = 0f..180f
+                    )
+                }
+            }
+            item { GroupTitle("播放") }
+            item {
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    Text("默认播放模式", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 8.dp)) {
+                        items(PlayMode.values().toList()) { m ->
+                            FilterChip(selected = vm.playMode == m, onClick = { vm.usePlayMode(m) }, label = { Text(m.label, fontSize = 11.sp) })
+                        }
+                    }
+                    Text("倍速：${String.format(Locale.US, "%.1f", vm.speed)}x", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Slider(
+                        value = vm.speed,
+                        onValueChange = { vm.useSpeed((it * 4).toInt() / 4f) },
+                        valueRange = 0.5f..2.0f
+                    )
+                }
+            }
+            item { GroupTitle("缓存") }
+            item {
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("只在 Wi-Fi 下缓存", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Switch(checked = Prefs.wifiOnlyCache, onCheckedChange = {
+                            Prefs.wifiOnlyCache = it
+                            vm.notify("已" + if (it) "开启仅 Wi-Fi 缓存" else "允许移动网络缓存")
+                        })
+                    }
+                    Text("缓存上限：${Prefs.cacheMaxMb} MB（超出按最久未用清理非固定条目）", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Slider(
+                        value = Prefs.cacheMaxMb.toFloat(),
+                        onValueChange = { Prefs.cacheMaxMb = it.toInt() },
+                        valueRange = 256f..16384f
+                    )
+                }
+            }
+            item { GroupTitle("更新") }
+            item {
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("启动时自动检查更新", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Switch(checked = Prefs.autoCheckUpdate, onCheckedChange = { Prefs.autoCheckUpdate = it })
+                    }
+                    Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("当前版本 ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）· ${vm.webConfigNote()}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { vm.checkUpdate(true) }) { Text("检查更新") }
+                    }
+                }
+            }
+            item { GroupTitle("关于") }
+            item {
+                Text(
+                    "求索影音 1.0.0 · 音视频一体播放器\n主引擎 Media3 ExoPlayer；AVI/WMV/RMVB/APE 需 libmpv 引擎，当前版本仅标记不硬扛。\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json，资源热更新 web.json。",
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)
+                )
+            }
+            item { Spacer(Modifier.height(24.dp)) }
+        }
+    }
+}
+
+// ---------------- 通用组件 ----------------
+
+@Composable
+private fun MiniPlayer(vm: AppViewModel, onOpen: () -> Unit) {
+    if (vm.playingId <= 0 || vm.playingTitle.isBlank()) return
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+        Row(Modifier.fillMaxWidth().height(56.dp).clickable { onOpen() }.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(34.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+                Icon(if (vm.playingKind == 2) Icons.Filled.VideoLibrary else Icons.Filled.MusicNote, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                Text(vm.playingTitle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(fmtDuration(vm.position) + " / " + fmtDuration(vm.duration), fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(onClick = { vm.togglePlay() }) {
+                Icon(if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "播放/暂停", tint = MaterialTheme.colorScheme.primary)
+            }
+            IconButton(onClick = { vm.next() }) { Icon(Icons.Filled.SkipNext, "下一个") }
+        }
+    }
+}
+
+@Composable
+private fun SectionTitle(text: String) {
+    Text(text, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp, bottom = 8.dp))
+}
+
+@Composable
+private fun GroupTitle(text: String) {
+    Text(text, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 6.dp))
+}
+
+@Composable
+private fun MenuRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, subtitle: String, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(title, fontSize = 14.sp)
+            if (subtitle.isNotBlank()) Text(subtitle, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Color(0xFFBDBDBD), modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun ProgressDialog(p: ProgressUi) {
+    AlertDialog(
+        onDismissRequest = { },
+        title = { Text(p.title, fontSize = 15.sp) },
+        text = {
+            Column {
+                LinearProgressIndicator(
+                    progress = { p.permille / 1000f },
+                    modifier = Modifier.fillMaxWidth().height(8.dp)
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(p.percentText, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                Text(if (p.error.isNotBlank()) p.error else p.line, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = { }
+    )
+}
+
+@Composable
+private fun UpdateDialog(vm: AppViewModel, info: Updater.UpdateInfo) {
+    AlertDialog(
+        onDismissRequest = { vm.clearNewVersion() },
+        title = { Text("发现新版本 ${info.version}", fontSize = 15.sp) },
+        text = {
+            Column {
+                Text("当前 ${BuildConfig.VERSION_NAME} → ${info.version}", fontSize = 12.sp)
+                Text("大小：" + com.qiusuo.media.domain.UpdateProgressPolicy.humanSize(info.size), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (info.notes.isNotBlank()) Text(info.notes, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+                if (info.sha256.isNotBlank()) Text("SHA-256：" + info.sha256.take(16) + "…", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { vm.clearNewVersion(); vm.downloadUpdate() }) { Text("下载并安装") }
+        },
+        dismissButton = { TextButton(onClick = { vm.clearNewVersion() }) { Text("以后再说") } }
+    )
+}
+
+fun fmtDuration(ms: Long): String {
+    if (ms <= 0) return "--:--"
+    val totalSec = ms / 1000
+    val h = totalSec / 3600
+    val m = (totalSec % 3600) / 60
+    val s = totalSec % 60
+    return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+    else String.format(Locale.US, "%02d:%02d", m, s)
+}
