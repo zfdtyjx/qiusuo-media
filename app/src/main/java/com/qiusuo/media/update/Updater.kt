@@ -7,6 +7,7 @@ import android.os.Build
 import androidx.core.content.FileProvider
 import com.qiusuo.media.domain.CacheBudgetPolicy
 import com.qiusuo.media.domain.HttpResumable
+import com.qiusuo.media.domain.UpdatePolicy
 import com.qiusuo.media.domain.WebOverlayPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -27,6 +28,11 @@ object Updater {
     const val VERSION_URL = "https://raw.githubusercontent.com/$OWNER_REPO/main/version.json"
     const val MIRROR_URL = "https://cdn.jsdelivr.net/gh/$OWNER_REPO@main/version.json"
     const val WEB_URL = "https://raw.githubusercontent.com/$OWNER_REPO/main/web.json"
+    /** 轻量清单的逐文件校验侧车：{"sha256":"64位hex","size":字节数}（框架第 11 条）。 */
+    const val WEB_SHA_URL = "https://raw.githubusercontent.com/$OWNER_REPO/main/web.json.sha256"
+    /** 镜像源：raw 有 CDN 缓存延迟时，正文与侧车一起走 jsDelivr 再校验一遍。 */
+    const val WEB_MIRROR_URL = "https://cdn.jsdelivr.net/gh/$OWNER_REPO@main/web.json"
+    const val WEB_SHA_MIRROR_URL = "https://cdn.jsdelivr.net/gh/$OWNER_REPO@main/web.json.sha256"
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -81,13 +87,33 @@ object Updater {
     }
 
     /**
-     * 资源热更新（框架第 10/11 条）：HTTPS → 大小/穿越/键白名单校验 → 写临时文件 → 重新解析确认 → 落盘。
-     * 只在 version 大于 currentVersion 时覆盖；写入成功后由调用方置 pending，等 UI appReady 握手，10 秒不握手回滚。
+     * 资源热更新（框架第 3/10/11 条）：
+     * 1) HTTPS 拉侧车 web.json.sha256 与正文 web.json，逐文件校验字节数 + SHA-256，不符整包拒绝；
+     * 2) 白名单键 + 禁路径穿越 + 64KB 上限；
+     * 3) UpdatePolicy.canUseWebUpdate：清单版本 ≥ 最新安装包、基线 = 当前内容版本、满足 minAppVersion 才走轻量；
+     * 4) 覆盖前把当前版本备份为 web.json.bak（只留上一版），写 .pending → 重新校验 → rename 落盘。
+     * 写入成功后由调用方置 pending，等 UI appReady 握手；10 秒不握手自动回滚。
      */
-    suspend fun syncWebConfig(context: Context, currentVersion: Int): Int? = withContext(Dispatchers.IO) {
+    suspend fun syncWebConfig(
+        context: Context,
+        currentVersion: Int,
+        currentContentVersion: String,
+        installedVersion: String,
+        latestApkVersion: String
+    ): Int? = withContext(Dispatchers.IO) {
         return@withContext try {
-            if (!WebOverlayPolicy.isHttps(WEB_URL)) return@withContext null
-            val text = fetchText(WEB_URL)
+            // 双源（raw → jsDelivr 镜像）各自拉正文+侧车，哪一路校验通过用哪一路；两路都不过整包拒绝
+            var text = ""
+            var verified = false
+            for ((u, su) in listOf(WEB_URL to WEB_SHA_URL, WEB_MIRROR_URL to WEB_SHA_MIRROR_URL)) {
+                try {
+                    if (!WebOverlayPolicy.isHttps(u) || !WebOverlayPolicy.isHttps(su)) continue
+                    val cand = fetchText(u)
+                    val sidecar = fetchText(su)
+                    if (WebOverlayPolicy.verifySidecar(cand, sidecar)) { text = cand; verified = true; break }
+                } catch (_: Exception) { }
+            }
+            if (!verified) return@withContext null
             if (!WebOverlayPolicy.isAcceptable(WEB_URL, text)) return@withContext null
             val o = JSONObject(text)
             val keys = o.keys()
@@ -96,11 +122,30 @@ object Updater {
             }
             val ver = o.optInt("version", 0)
             if (ver <= currentVersion) return@withContext null
+            val versionName = o.optString("versionName")
+            val baseline = o.optString("baselineVersion")
+            val minApp = o.optString("minAppVersion", "1.0.0")
+            val fileCount = countOverlayEntries(o)
+            if (!UpdatePolicy.canUseWebUpdate(versionName, baseline, minApp, currentContentVersion, installedVersion, latestApkVersion, fileCount)) {
+                return@withContext null
+            }
             val dir = File(context.filesDir, "content").apply { mkdirs() }
+            val target = File(dir, "web.json")
+            val bak = File(dir, "web.json.bak")
+            // 只留上一版：当前已确认的版本先备份（覆盖后仍校验失败的兜底）
+            if (target.exists()) {
+                if (bak.exists()) bak.delete()
+                target.copyTo(bak, overwrite = true)
+            }
             val tmp = File(dir, "web.json.pending")
             tmp.writeText(text)
-            JSONObject(tmp.readText())            // 落盘后重新解析一遍，确认不是坏文件
-            val target = File(dir, "web.json")
+            // 落盘后重新读回，再按同一份侧车重新校验一遍并解析，确认不是坏文件
+            val reread = tmp.readText()
+            if (reread != text) {
+                tmp.delete()
+                return@withContext null
+            }
+            JSONObject(tmp.readText())
             if (target.exists()) target.delete()
             if (!tmp.renameTo(target)) {
                 tmp.delete()
@@ -112,11 +157,48 @@ object Updater {
         }
     }
 
-    /** 覆盖层超时未就绪：删掉 web.json，退回 APK 内置默认配置（框架第 10 条回滚）。 */
-    fun rollbackWebConfig(context: Context) {
+    /** 覆盖层里真正改了的东西有几项（playDefaults 的键 + categorySortPreset 项 + mediaSources 项）。 */
+    private fun countOverlayEntries(o: JSONObject): Int {
+        var n = 0
+        o.optJSONObject("playDefaults")?.let { n += it.length() }
+        o.optJSONArray("categorySortPreset")?.let { n += it.length() }
+        o.optJSONArray("mediaSources")?.let { n += it.length() }
+        return n
+    }
+
+    /**
+     * 覆盖层超时未就绪：优先恢复上一版备份 web.json.bak，没有备份就删掉，退回 APK 内置默认配置（框架第 10 条）。
+     * 返回恢复后的配置对象；没有可用备份返回 null。
+     */
+    fun rollbackWebConfig(context: Context): JSONObject? {
+        return try {
+            val dir = File(context.filesDir, "content")
+            val target = File(dir, "web.json")
+            val bak = File(dir, "web.json.bak")
+            if (target.exists()) target.delete()
+            if (!bak.exists()) return null
+            val text = bak.readText()
+            if (!WebOverlayPolicy.isAcceptable(WEB_URL, text)) { bak.delete(); return null }
+            val o = JSONObject(text)
+            val keys = o.keys()
+            while (keys.hasNext()) {
+                if (!WebOverlayPolicy.isAllowedKey(keys.next())) { bak.delete(); return null }
+            }
+            if (!bak.renameTo(target)) { bak.delete(); return null }
+            o
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** APK 升级后旧覆盖层自动作废（框架第 6/11 条）：清掉 web.json、上一版备份与残留临时文件。 */
+    fun clearOverlay(context: Context) {
         runCatching {
-            val f = File(context.filesDir, "content/web.json")
-            if (f.exists()) f.delete()
+            val dir = File(context.filesDir, "content")
+            for (name in listOf("web.json", "web.json.bak", "web.json.pending")) {
+                val f = File(dir, name)
+                if (f.exists()) f.delete()
+            }
         }
     }
 

@@ -33,6 +33,9 @@ object Prefs {
     const val KEY_WEB_PENDING = "web_overlay_pending"
     const val KEY_WEB_ROLLBACKS = "web_overlay_rollbacks"
     const val KEY_AUDIO_EFFECT = "audio_effect_preset"
+    const val KEY_WEB_VERSION_NAME = "web_content_version_name"
+    const val KEY_OVERLAY_APK = "overlay_apk_version"
+    const val KEY_CATEGORY_PRESET = "category_preset"
 
     fun init(context: Context) {
         sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -79,6 +82,21 @@ object Prefs {
     var webOverlayPending: Boolean
         get() = sp.getBoolean(KEY_WEB_PENDING, false)
         set(v) = sp.edit().putBoolean(KEY_WEB_PENDING, v).apply()
+
+    /** 当前生效的资源内容版本名（X.Y.Z；没有覆盖层时等于安装包版本）。 */
+    var webContentVersionName: String
+        get() = sp.getString(KEY_WEB_VERSION_NAME, "") ?: ""
+        set(v) = sp.edit().putString(KEY_WEB_VERSION_NAME, v).apply()
+
+    /** 覆盖层绑定的安装包版本（APK 升级后与此不一致 → 旧覆盖层作废）。 */
+    var overlayApkVersion: String
+        get() = sp.getString(KEY_OVERLAY_APK, "") ?: ""
+        set(v) = sp.edit().putString(KEY_OVERLAY_APK, v).apply()
+
+    /** web.json 下发的分类维度顺序（逗号分隔，如 folder,duration,quality,format,source）。 */
+    var categoryPreset: String
+        get() = sp.getString(KEY_CATEGORY_PRESET, "") ?: ""
+        set(v) = sp.edit().putString(KEY_CATEGORY_PRESET, v).apply()
 
     /** 覆盖层 10 秒未就绪被回滚的累计次数。 */
     var webOverlayRollbacks: Int

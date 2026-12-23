@@ -232,6 +232,20 @@ public class MediaDomainPolicyTest {
         check("频段映射：≤250 低音、250~2500 中频、≥2500 高音", AudioEffectPolicy.gainMbForFrequencyHz(1, 2, 3, 60) == 1 && AudioEffectPolicy.gainMbForFrequencyHz(1, 2, 3, 250) == 1 && AudioEffectPolicy.gainMbForFrequencyHz(1, 2, 3, 1000) == 2 && AudioEffectPolicy.gainMbForFrequencyHz(1, 2, 3, 2500) == 3 && AudioEffectPolicy.gainMbForFrequencyHz("immersive", 8000) == 450);
         check("每个预设都有说明文案且互不相同", AudioEffectPolicy.summary("standard").length() > 0 && !AudioEffectPolicy.summary("zunxiang").equals(AudioEffectPolicy.summary("immersive")) && !AudioEffectPolicy.summary("vocal").equals(AudioEffectPolicy.summary("bass")));
 
+        System.out.println("== WebOverlayPolicy: 轻量更新逐文件校验与版本判定 ==");
+        String body = "{\"version\":3,\"versionName\":\"1.6.1\",\"size\":1}";
+        String bodySha = WebOverlayPolicy.sha256Hex(body);
+        String sidecarOk = "{\"sha256\":\"" + bodySha + "\",\"size\":" + WebOverlayPolicy.byteLength(body) + "}";
+        check("sha256Hex 为 64 位小写 hex", WebOverlayPolicy.isValidSha256Hex(bodySha));
+        check("侧车大小与 SHA-256 都匹配才通过", WebOverlayPolicy.verifySidecar(body, sidecarOk));
+        check("正文被篡改 1 字节 → 校验失败", !WebOverlayPolicy.verifySidecar(body + " ", sidecarOk));
+        check("侧车大小不对 → 校验失败", !WebOverlayPolicy.verifySidecar(body, sidecarOk.replace("\"size\":" + WebOverlayPolicy.byteLength(body), "\"size\":1")));
+        check("侧车缺失/大写 hex/非 64 位 → 校验失败", !WebOverlayPolicy.verifySidecar(body, null) && !WebOverlayPolicy.verifySidecar(body, "{\"sha256\":\"" + bodySha.toUpperCase() + "\",\"size\":" + WebOverlayPolicy.byteLength(body) + "}") && !WebOverlayPolicy.verifySidecar(body, "{\"sha256\":\"abc\",\"size\":1}"));
+        check("资源 API 只允许 https 的 archive.org 域", WebOverlayPolicy.isAllowedArchiveUrl("https://archive.org/metadata/") && WebOverlayPolicy.isAllowedArchiveUrl("https://ia800.archive.org/x") && !WebOverlayPolicy.isAllowedArchiveUrl("http://archive.org/x") && !WebOverlayPolicy.isAllowedArchiveUrl("https://evil-archive.org/x") && !WebOverlayPolicy.isAllowedArchiveUrl("https://archive.org.evil.com/x"));
+        check("canUseWebUpdate：基线一致+版本够+minApp 满足 才放行轻量", UpdatePolicy.canUseWebUpdate("1.6.1", "1.6.0", "1.6.0", "1.6.0", "1.6.0", "1.6.0", 3));
+        check("canUseWebUpdate：基线不一致（APK 升级后旧覆盖层作废）→ 拒", !UpdatePolicy.canUseWebUpdate("1.6.1", "1.6.0", "1.6.0", "1.7.0", "1.7.0", "1.7.0", 3));
+        check("canUseWebUpdate：清单版本低于最新包 / minApp 高于本机 / 已是最新 / 无文件 都拒", !UpdatePolicy.canUseWebUpdate("1.5.9", "1.6.0", "1.6.0", "1.6.0", "1.6.0", "1.6.0", 3) && !UpdatePolicy.canUseWebUpdate("1.6.1", "1.6.0", "1.7.0", "1.6.0", "1.6.0", "1.6.0", 3) && !UpdatePolicy.canUseWebUpdate("1.6.1", "1.6.0", "1.6.0", "1.6.1", "1.6.0", "1.6.0", 3) && !UpdatePolicy.canUseWebUpdate("1.6.1", "1.6.0", "1.6.0", "1.6.0", "1.6.0", "1.6.0", 0));
+
         System.out.println("== CacheDownloadPolicy: 在线下载规则 ==");
         check("音乐允许下载、视频禁止下载", CacheDownloadPolicy.canDownload(false) && !CacheDownloadPolicy.canDownload(true));
         check("视频拒绝原因含“不提供下载”，音乐为空", CacheDownloadPolicy.denyReason(true).contains("不提供下载") && CacheDownloadPolicy.denyReason(false).isEmpty());

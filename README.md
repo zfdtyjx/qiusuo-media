@@ -5,7 +5,7 @@ UI 参照华为/荣耀音乐的「白底 + 红色主色 + 分组卡片 + 底部�
 
 - 包名：`com.qiusuo.media`
 - 技术栈：Kotlin · Jetpack Compose Material3 · AndroidX Media3（ExoPlayer + MediaSessionService）· VideoLAN libVLC 3.6.5（开源兜底引擎）· OkHttp · Coil
-- 版本：1.5.0（versionCode 6）
+- 版本：1.6.0（versionCode 7）
 - minSdk 24 / targetSdk 35 / compileSdk 35
 
 ## 功能
@@ -23,7 +23,8 @@ UI 参照华为/荣耀音乐的「白底 + 红色主色 + 分组卡片 + 底部�
 | 在线开源 | Internet Archive advancedsearch + metadata；只保留 licenseurl 含 creativecommons / publicdomain 的条目 |
 | 缓存 | HttpResumable 断点续传 → 大小校验 → 落 `filesDir/cache_media` → 入库为「离线缓存」，断网可检索播放 |
 | 下载与删除 | 在线视频只支持在线播放、不提供下载；只有开源音乐可下载到本地（「只在 Wi-Fi 下缓存」开关生效；超出缓存上限按最久未用自动清理旧缓存）；「离线缓存管理」页显示缓存目录与每条完整存放地址（可长按复制），可逐条删除文件；本地库音乐行尾有删除按钮（系统确认后删文件并移出媒体库），正在播的条目被删会自动停播。规则类 `CacheDownloadPolicy` / `MediaDeletePolicy` |
-| 更新 | GitHub 双仓：源码仓 `qiusuo-media` + 发布仓 `qiusuo-media-releases`；version.json 版本清单、web.json 资源热更新（覆盖层 appReady 握手 + 10 秒超时回滚） |
+| 更新 | GitHub 双仓：源码仓 `qiusuo-media` + 发布仓 `qiusuo-media-releases`；version.json 多源取最高版（raw + jsDelivr）；完整包断点续传 + 大小/SHA-256 校验 + 进度面板；启动自查 + 每 6 小时定时自查，全部走 `UpdateGuard` 互斥 |
+| 轻量更新（web.json 资源覆盖层） | 侧车 `web.json.sha256`（sha256+size）逐文件校验 → 白名单键/64KB/禁 `..` → `UpdatePolicy.canUseWebUpdate` 三条件（清单版本≥最新安装包、基线=当前内容版本、满足 minAppVersion）→ 覆盖前备份上一版（只留一版）→ 写 `.pending` 重校验后落盘；UI `appReady()` 握手成功才生效并把 playDefaults（片头片尾/默认播放模式/默认倍速）、categorySortPreset（分类维度顺序）、mediaSources（在线源地址，仅 https 的 archive.org 域）真正应用；10 秒未握手回滚到上一版备份；APK 升级后旧覆盖层自动作废（绑定安装包版本） |
 
 ## 目录
 
@@ -72,7 +73,7 @@ javac -encoding UTF-8 -cp out/domain -d out/domain tests/MediaDomainPolicyTest.j
 java -cp out/domain com.qiusuo.media.domain.MediaDomainPolicyTest
 ```
 
-当前 187 项全过（输出见 `tests/test-output.txt`）。
+当前 196 项全过（输出见 `tests/test-output.txt`）。
 
 ## 发版
 

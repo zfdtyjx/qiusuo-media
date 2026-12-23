@@ -181,6 +181,16 @@
   PASS  虚拟环绕强度：全景 850 最高，动感低音/标准为 0
   PASS  频段映射：≤250 低音、250~2500 中频、≥2500 高音
   PASS  每个预设都有说明文案且互不相同
+== WebOverlayPolicy: 轻量更新逐文件校验与版本判定 ==
+  PASS  sha256Hex 为 64 位小写 hex
+  PASS  侧车大小与 SHA-256 都匹配才通过
+  PASS  正文被篡改 1 字节 → 校验失败
+  PASS  侧车大小不对 → 校验失败
+  PASS  侧车缺失/大写 hex/非 64 位 → 校验失败
+  PASS  资源 API 只允许 https 的 archive.org 域
+  PASS  canUseWebUpdate：基线一致+版本够+minApp 满足 才放行轻量
+  PASS  canUseWebUpdate：基线不一致（APK 升级后旧覆盖层作废）→ 拒
+  PASS  canUseWebUpdate：清单版本低于最新包 / minApp 高于本机 / 已是最新 / 无文件 都拒
 == CacheDownloadPolicy: 在线下载规则 ==
   PASS  音乐允许下载、视频禁止下载
   PASS  视频拒绝原因含“不提供下载”，音乐为空
@@ -202,4 +212,4 @@
   PASS  离结尾不足 10 秒从头播
   PASS  进度保存：结尾 500ms 内归 0，负数归 0，中间原样
   PASS  进度千分比：60s/300s=200，不足 15s 或未知时长返回 -1
-== 结果：通过 187，失败 0 ==
+== 结果：通过 196，失败 0 ==

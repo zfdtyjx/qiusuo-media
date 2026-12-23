@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import com.qiusuo.media.domain.WebOverlayPolicy
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -14,6 +15,19 @@ import java.util.concurrent.TimeUnit
  * 只收许可证字段含 creativecommons / publicdomain 的条目，绝不把非 CC/PD 内容拉进库。
  */
 object ArchiveOrg {
+
+    // 源地址默认 Internet Archive；web.json 的 mediaSources 下发后可从覆盖层改（只接受 https 的 archive.org 域）
+    @Volatile private var searchApi = "https://archive.org/advancedsearch.php"
+    @Volatile private var metaApi = "https://archive.org/metadata/"
+    @Volatile private var downloadBase = "https://archive.org/download/"
+
+    /** 应用 web.json 里 mediaSources（id=archive_org）的地址；不合规的地址直接忽略，保留默认。 */
+    fun applySourceConfig(cfg: JSONObject?) {
+        if (cfg == null) return
+        cfg.optString("searchApi").takeIf { WebOverlayPolicy.isAllowedArchiveUrl(it) }?.let { searchApi = it.trim().trimEnd('?') }
+        cfg.optString("metaApi").takeIf { WebOverlayPolicy.isAllowedArchiveUrl(it) }?.let { metaApi = it.trim().trimEnd('/') + "/" }
+        cfg.optString("downloadBase").takeIf { WebOverlayPolicy.isAllowedArchiveUrl(it) }?.let { downloadBase = it.trim().trimEnd('/') + "/" }
+    }
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -34,7 +48,7 @@ object ArchiveOrg {
             append("mediatype:").append(if (video) "movies" else "audio")
             append(" AND (licenseurl:*creativecommons* OR licenseurl:*publicdomain*)")
         }
-        val url = "https://archive.org/advancedsearch.php?q=" + enc(q) +
+        val url = searchApi.trimEnd('?') + "?q=" + enc(q) +
                 "&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&fl%5B%5D=licenseurl&fl%5B%5D=downloads" +
                 "&sort%5B%5D=downloads+desc&rows=$rows&page=1&output=json"
         val json = JSONObject(get(url))
@@ -77,7 +91,7 @@ object ArchiveOrg {
     /** 解析可播放直链：视频优先 MPEG4/h.264，音频优先 VBR MP3，其次 Flac/Ogg。 */
     suspend fun resolve(track: OnlineTrack): OnlineTrack? = withContext(Dispatchers.IO) {
         val meta = try {
-            JSONObject(get("https://archive.org/metadata/${track.identifier}"))
+            JSONObject(get(metaApi + track.identifier))
         } catch (e: Exception) {
             return@withContext null
         }
@@ -106,7 +120,7 @@ object ArchiveOrg {
         }
         val name = bestName ?: return@withContext null
         val ext = name.substringAfterLast('.', "mp4").lowercase()
-        val url = "https://archive.org/download/${track.identifier}/" + enc(name).replace("+", "%20")
+        val url = downloadBase + track.identifier + "/" + enc(name).replace("+", "%20")
         track.copy(streamUrl = url, ext = ext, durationMs = bestLenMs)
     }
 

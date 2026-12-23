@@ -46,6 +46,7 @@ import com.qiusuo.media.online.ArchiveOrg
 import com.qiusuo.media.playback.PlaybackService
 import com.qiusuo.media.playback.VlcEngine
 import com.qiusuo.media.update.Updater
+import org.json.JSONObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -101,6 +102,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var fxSession = -1
 
     // 播放记录/续播：记播放次数、最近播放、当前进度（纯规则见 ResumePolicy）
+    private var lastAutoCheckAt = SystemClock.elapsedRealtime()
     private var playCountedId = -1L
     private var lastSavedAt = 0L
     private var lastSavedPos = -1L
@@ -162,6 +164,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var uiReady = false
 
     init {
+        // 框架第 6/11 条：覆盖层绑定安装包版本，APK 升级后旧覆盖层自动作废、内容版本回到安装包版本
+        if (Prefs.overlayApkVersion != BuildConfig.VERSION_NAME) {
+            Updater.clearOverlay(app)
+            Prefs.webContentVersion = 0
+            Prefs.webOverlayPending = false
+            Prefs.overlayApkVersion = BuildConfig.VERSION_NAME
+            Prefs.webContentVersionName = BuildConfig.VERSION_NAME
+        }
+        if (Prefs.webContentVersionName.isBlank()) Prefs.webContentVersionName = BuildConfig.VERSION_NAME
         if (Prefs.webOverlayPending) overlayStartAt = SystemClock.elapsedRealtime()
         refresh()
         val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
@@ -243,7 +254,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         base.map { it.container }.filter { it.isNotBlank() }.distinct().sorted().forEach { out.add(Category("format", it)) }
         // 来源维度：本地文件 / 离线缓存 / 在线开源
         base.map { sourceLabel(it) }.distinct().forEach { out.add(Category("source", it)) }
-        return out
+        // web.json 的 categorySortPreset：按预设顺序排分类维度（"全部"永远第一，未列出的维度排最后）
+        val order = Prefs.categoryPreset.split(",").map { it.trim() }.filter { it.isNotBlank() }
+        if (order.isEmpty()) return out
+        val all = out.filter { it.dim == "all" }
+        val rest = out.filter { it.dim != "all" }.sortedBy { c ->
+            val i = order.indexOf(c.dim)
+            if (i < 0) Int.MAX_VALUE else i
+        }
+        return all + rest
     }
 
     fun sourceLabel(m: MediaItem): String = when (m.sourceType) {
@@ -554,6 +573,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             while (true) {
                 delay(400)
                 checkWebOverlayTimeout()
+                // 框架第 5 条：定时自查更新/资源（6 小时一次，与启动自查同一互斥守卫）
+                val mono = SystemClock.elapsedRealtime()
+                if (Prefs.autoCheckUpdate && mono - lastAutoCheckAt >= AUTO_CHECK_INTERVAL_MS) {
+                    lastAutoCheckAt = mono
+                    checkUpdate(manual = false)
+                }
                 if (usingVlc) {
                     val v = vlc ?: continue
                     position = v.positionMs()
@@ -661,19 +686,64 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun confirmOverlayReady() {
-        val ver = runCatching { Updater.webConfig(getApplication())?.optInt("version", 0) ?: 0 }.getOrDefault(0)
+        val cfg = runCatching { Updater.webConfig(getApplication()) }.getOrNull()
+        val ver = cfg?.optInt("version", 0) ?: 0
         Prefs.webContentVersion = ver
+        Prefs.webContentVersionName = cfg?.optString("versionName")?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
+        Prefs.overlayApkVersion = BuildConfig.VERSION_NAME
         Prefs.webOverlayPending = false
+        if (cfg != null) applyWebConfig(cfg)
+    }
+
+    /**
+     * 覆盖层握手成功后才把 web.json 的参数真正用到运行时（轻量更新落地）：
+     * playDefaults（片头片尾/默认播放模式/默认倍速）、categorySortPreset（分类维度顺序）、mediaSources（在线源地址）。
+     */
+    private fun applyWebConfig(cfg: JSONObject) {
+        try {
+            cfg.optJSONObject("playDefaults")?.let { pd ->
+                if (pd.has("introSkipSeconds")) Prefs.introSkipSec = pd.optInt("introSkipSeconds", Prefs.introSkipSec)
+                if (pd.has("outroSkipSeconds")) Prefs.outroSkipSec = pd.optInt("outroSkipSeconds", Prefs.outroSkipSec)
+                if (pd.has("defaultPlayMode")) {
+                    val m = PlayMode.of(pd.optString("defaultPlayMode"))
+                    playMode = m
+                    Prefs.defaultPlayMode = m.name
+                    applyPlayMode(m)
+                }
+                if (pd.has("defaultSpeed")) {
+                    val sp = pd.optDouble("defaultSpeed", speed.toDouble()).toFloat().coerceIn(0.5f, 2.0f)
+                    useSpeed(sp)
+                }
+            }
+            cfg.optJSONArray("categorySortPreset")?.let { arr ->
+                val dims = (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { d -> d.isNotBlank() } }
+                if (dims.isNotEmpty()) Prefs.categoryPreset = dims.joinToString(",")
+            }
+            cfg.optJSONArray("mediaSources")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    if (o.optBoolean("enabled", true) && o.optString("id") == "archive_org") ArchiveOrg.applySourceConfig(o)
+                }
+            }
+        } catch (_: Exception) { }
     }
 
     private fun checkWebOverlayTimeout() {
         if (!Prefs.webOverlayPending) return
         val elapsed = SystemClock.elapsedRealtime() - overlayStartAt
         if (OverlayReadyPolicy.shouldRollback(true, false, elapsed)) {
-            Updater.rollbackWebConfig(getApplication())
+            val restored = Updater.rollbackWebConfig(getApplication())
             Prefs.webOverlayPending = false
             Prefs.webOverlayRollbacks = Prefs.webOverlayRollbacks + 1
-            toast = "资源覆盖层 10 秒内未就绪，已回滚到内置配置"
+            if (restored != null) {
+                Prefs.webContentVersion = restored.optInt("version", 0)
+                Prefs.webContentVersionName = restored.optString("versionName").takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
+                toast = "资源覆盖层 10 秒内未就绪，已回滚到上一版资源"
+            } else {
+                Prefs.webContentVersion = 0
+                Prefs.webContentVersionName = BuildConfig.VERSION_NAME
+                toast = "资源覆盖层 10 秒内未就绪，已回滚到内置配置"
+            }
         }
     }
 
@@ -996,7 +1066,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (manual) toast = "已是最新版本 ${BuildConfig.VERSION_NAME}"
                 }
                 // 资源热更新（源配置/分类/默认参数）：只拉解释型 JSON，写入后标记 pending
-                val webVer = Updater.syncWebConfig(getApplication(), Prefs.webContentVersion)
+                val webVer = Updater.syncWebConfig(
+                    getApplication(), Prefs.webContentVersion, Prefs.webContentVersionName,
+                    BuildConfig.VERSION_NAME, info.version
+                )
                 if (webVer != null && webVer > Prefs.webContentVersion) {
                     Prefs.webOverlayPending = true
                     overlayStartAt = SystemClock.elapsedRealtime()
@@ -1042,9 +1115,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun webConfigNote(): String {
         if (Prefs.webOverlayPending) return "资源覆盖层待握手"
-        val o = Updater.webConfig(getApplication()) ?: return "未拉取过资源包"
+        val o = Updater.webConfig(getApplication()) ?: return "资源为内置默认（未拉取过覆盖层）"
         val rb = if (Prefs.webOverlayRollbacks > 0) " · 已回滚 ${Prefs.webOverlayRollbacks} 次" else ""
-        return "资源版本 ${o.optInt("version", 0)}$rb"
+        val name = o.optString("versionName").takeIf { it.isNotBlank() }
+        return "资源版本 ${if (name != null) name else "v" + o.optInt("version", 0)}（绑定安装包 ${Prefs.overlayApkVersion.ifBlank { BuildConfig.VERSION_NAME }}）$rb"
     }
 
     fun suggestionFor(model: String): String = MediaClassifyPolicy.guessTitle(model)
@@ -1069,6 +1143,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        /** 定时自查更新/资源的间隔（6 小时）。 */
+        private const val AUTO_CHECK_INTERVAL_MS = 6L * 3600L * 1000L
+
         /** 判定“已缓存过”的最小字节数，避免把残片当成品。 */
         private const val MIN_CACHED_BYTES = 64L * 1024
     }
