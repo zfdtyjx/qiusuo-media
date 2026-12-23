@@ -20,9 +20,12 @@ public final class MediaDeletePolicy {
         return MODE_RECORD_ONLY;
     }
 
-    /** App 内允许删除的条目：音乐（本地/缓存/在线记录都行），以及离线缓存条目；本地视频不让从这里删。 */
+    /**
+     * App 内允许删除的条目：音乐（本地/缓存/在线记录都行）、离线缓存条目，以及在线播放记录（音乐/视频都算）；
+     * 只有手机本地的视频文件（sourceType=1）不让从 App 里删，请走系统相册/文件管理。
+     */
     public static boolean canDelete(int kind, int sourceType) {
-        return kind == 1 || sourceType == 2;
+        return kind == 1 || sourceType == 2 || sourceType == 3;
     }
 
     /**

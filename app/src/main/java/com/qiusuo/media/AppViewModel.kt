@@ -37,6 +37,7 @@ import com.qiusuo.media.domain.MediaDeletePolicy
 import com.qiusuo.media.domain.HttpResumable
 import com.qiusuo.media.domain.MediaClassifyPolicy
 import com.qiusuo.media.domain.MediaDecodePolicy
+import com.qiusuo.media.domain.OnlineRecordPolicy
 import com.qiusuo.media.domain.OverlayReadyPolicy
 import com.qiusuo.media.domain.ResumePolicy
 import com.qiusuo.media.domain.UpdateGuard
@@ -154,7 +155,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return
             }
             val idx = queueItems.indexOf(cur).coerceAtLeast(0)
-            toast = "ExoPlayer 解不了（${error.errorCodeName}），已自动切到 ${MediaDecodePolicy.engineLabel(fb)} 续播"
+            toast = if (cur.sourceType == 3) "在线播放失败（${error.errorCodeName}）：源站不可达或链接失效，可左滑记录删除；正在尝试 VLC"
+            else "ExoPlayer 解不了（${error.errorCodeName}），已自动切到 ${MediaDecodePolicy.engineLabel(fb)} 续播"
             startVlc(queueItems, idx)
         }
     }
@@ -219,7 +221,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun kindItems(): List<MediaItem> = items.filter { it.kind == kindTab }
 
     fun libraryList(): List<MediaItem> {
-        var list = items.filter { it.kind == kindTab }
+        // 本地库只放本地文件与离线缓存；在线播放记录（sourceType=3）不混进本地库
+        var list = items.filter { it.kind == kindTab && OnlineRecordPolicy.belongsToLocalLibrary(it.sourceType) }
         if (catDim != "all" && catValue.isNotEmpty()) {
             list = when (catDim) {
                 "folder" -> list.filter { it.folder == catValue }
@@ -244,7 +247,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun categories(): List<Category> {
-        val base = items.filter { it.kind == kindTab }
+        val base = items.filter { it.kind == kindTab && OnlineRecordPolicy.belongsToLocalLibrary(it.sourceType) }
         val out = mutableListOf(Category("all", ""))
         base.map { it.folder }.filter { it.isNotBlank() }.distinct().sorted().forEach { out.add(Category("folder", it)) }
         base.map { it.durationBucket }.filter { it.isNotBlank() }.distinct().forEach { out.add(Category("duration", it)) }
@@ -279,9 +282,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun favorites(kind: Int): List<MediaItem> = items.filter { it.favorite && it.kind == kind }
-    fun recents(kind: Int): List<MediaItem> = items.filter { it.lastPlayed > 0 && it.kind == kind }.sortedByDescending { it.lastPlayed }
-    fun count(kind: Int): Int = items.count { it.kind == kind }
-    fun abnormal(): List<MediaItem> = items.filter { it.parseStatus != "OK" }
+    // 在线记录不参与“最近播放/继续播放”（在线流不续播）与本地库计数
+    fun recents(kind: Int): List<MediaItem> = items.filter { it.lastPlayed > 0 && it.kind == kind && OnlineRecordPolicy.belongsToLocalLibrary(it.sourceType) }.sortedByDescending { it.lastPlayed }
+    fun count(kind: Int): Int = items.count { it.kind == kind && OnlineRecordPolicy.belongsToLocalLibrary(it.sourceType) }
+    fun abnormal(): List<MediaItem> = items.filter { it.parseStatus != "OK" && OnlineRecordPolicy.belongsToLocalLibrary(it.sourceType) }
 
     // ---------- 播放 ----------
 
@@ -321,13 +325,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun playFrom(list: List<MediaItem>, index: Int) {
         if (list.isEmpty()) return
         val safeIndex = index.coerceIn(0, list.size - 1)
-        queueItems = list
         val item = list[safeIndex]
-        if (MediaDecodePolicy.ENGINE_VLC == MediaDecodePolicy.engineOf(item.engine)) {
-            startVlc(list, safeIndex)
-        } else {
-            startExo(list, safeIndex)
+        // 在线记录：库里存的是当时的直链，可能过期或源站换文件；先重新解析，成功再播，失败给明确原因
+        if (item.sourceType == 3 && OnlineRecordPolicy.isOnlinePath(item.path)) {
+            queueItems = list
+            if (item.kind == 2) showVideo = false
+            viewModelScope.launch {
+                toast = "正在连接在线源：${item.title}"
+                val fresh = rehydrateOnline(item)
+                if (fresh == null) {
+                    toast = "打不开：在线源解析失败（源站不可达或条目已下架）。可左滑这条记录删除"
+                    return@launch
+                }
+                val newList = list.toMutableList().also { it[safeIndex] = fresh }
+                queueItems = newList
+                dispatchPlay(newList, safeIndex)
+                if (fresh.kind == 2) showVideo = true
+                toast = ""
+            }
+            return
         }
+        queueItems = list
+        dispatchPlay(list, safeIndex)
+    }
+
+    private fun dispatchPlay(list: List<MediaItem>, index: Int) {
+        val item = list[index]
+        if (MediaDecodePolicy.ENGINE_VLC == MediaDecodePolicy.engineOf(item.engine)) {
+            startVlc(list, index)
+        } else {
+            startExo(list, index)
+        }
+    }
+
+    /**
+     * 按在线记录里保存的 archive.org 直链取回 identifier，重新向 Internet Archive 元数据接口解析最新可流播文件；
+     * 成功后更新数据库与内存里的 path（重新播放就不会一直用过期直链）。解析不到返回 null。
+     */
+    private suspend fun rehydrateOnline(item: MediaItem): MediaItem? {
+        val id = OnlineRecordPolicy.archiveIdentifier(item.path) ?: return null
+        val resolved = ArchiveOrg.resolve(OnlineTrack(identifier = id, title = item.title, video = item.kind == 2)) ?: return null
+        if (resolved.streamUrl.isBlank()) return null
+        val fresh = item.copy(
+            path = resolved.streamUrl,
+            container = resolved.ext.ifBlank { item.container },
+            durationMs = if (resolved.durationMs > 0) resolved.durationMs else item.durationMs
+        )
+        withContext(Dispatchers.IO) { db.updatePath(item.id, fresh.path) }
+        items = items.map { if (it.id == item.id) fresh else it }
+        return fresh
     }
 
     private fun startExo(list: List<MediaItem>, index: Int) {
@@ -809,7 +855,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (saved != null) {
                 refresh()
-                playFrom(listOf(saved), 0)
+                // 刚解析出来的是最新直链，直接播，不再二次解析
+                val one = listOf(saved)
+                queueItems = one
+                dispatchPlay(one, 0)
                 if (saved.kind == 2) showVideo = true
             }
             toast = ""
@@ -941,7 +990,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 点删除按钮：先挂起，由 UI 弹确认框。 */
     fun askDelete(item: MediaItem) {
         if (!MediaDeletePolicy.canDelete(item.kind, item.sourceType)) {
-            toast = "这里只支持删除音乐文件；本地视频请在系统相册/文件管理里删"
+            toast = "本地视频文件请在系统相册/文件管理里删；在线记录、离线缓存、音乐都可以在这里删"
             return
         }
         pendingDelete = item

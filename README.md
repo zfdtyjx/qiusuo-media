@@ -5,7 +5,7 @@ UI 参照华为/荣耀音乐的「白底 + 红色主色 + 分组卡片 + 底部�
 
 - 包名：`com.qiusuo.media`
 - 技术栈：Kotlin · Jetpack Compose Material3 · AndroidX Media3（ExoPlayer + MediaSessionService）· VideoLAN libVLC 3.6.5（开源兜底引擎）· OkHttp · Coil
-- 版本：1.6.1（versionCode 8）
+- 版本：1.7.0（versionCode 9）
 - minSdk 24 / targetSdk 35 / compileSdk 35
 
 ## 功能
@@ -26,6 +26,7 @@ UI 参照华为/荣耀音乐的「白底 + 红色主色 + 分组卡片 + 底部�
 | 更新 | GitHub 双仓：源码仓 `qiusuo-media` + 发布仓 `qiusuo-media-releases`；version.json 多源取最高版（raw + jsDelivr）；完整包断点续传 + 大小/SHA-256 校验 + 进度面板；启动自查 + 每 6 小时定时自查，全部走 `UpdateGuard` 互斥 |
 | 界面修复 | 1.6.1 修复「设置」覆盖层少了不透明底色导致盖在「我的」页上画面文字重叠的问题（`SettingsScreen` 补 `.background(background)`） |
 | 检查更新 | 1.6.1 版本清单四源（raw + jsDelivr 主/备用节点），小文本请求 4 秒连接/6 秒读超时快速失败；点「检查更新」立即提示「正在检查更新…」，四源全失败时明确告知原因 |
+| 在线记录治理 | 1.7.0 本地库只显示本地文件与离线缓存，在线播放记录（sourceType=3）不再混进本地库/最近播放/统计；可删条目（音乐/离线缓存/在线记录，含在线视频）支持**左滑删除**+行尾垃圾桶，确认弹窗与列表行内都显示存放地址/链接；点播在线记录先按 archive.org 重新解析最新直链，解析失败明确提示原因并可删除；单测 196 → 202 项全过 |
 | 轻量更新（web.json 资源覆盖层） | 侧车 `web.json.sha256`（sha256+size）逐文件校验 → 白名单键/64KB/禁 `..` → `UpdatePolicy.canUseWebUpdate` 三条件（清单版本≥最新安装包、基线=当前内容版本、满足 minAppVersion）→ 覆盖前备份上一版（只留一版）→ 写 `.pending` 重校验后落盘；UI `appReady()` 握手成功才生效并把 playDefaults（片头片尾/默认播放模式/默认倍速）、categorySortPreset（分类维度顺序）、mediaSources（在线源地址，仅 https 的 archive.org 域）真正应用；10 秒未握手回滚到上一版备份；APK 升级后旧覆盖层自动作废（绑定安装包版本） |
 
 ## 目录

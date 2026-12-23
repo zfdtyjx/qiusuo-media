@@ -258,10 +258,18 @@ public class MediaDomainPolicyTest {
         check("content:// → 系统确认删除", MediaDeletePolicy.modeOf(1, "content://media/external/audio/media/1") == MediaDeletePolicy.MODE_SYSTEM_REQUEST);
         check("缓存/绝对路径 → 文件删除", MediaDeletePolicy.modeOf(2, cdir + "/a.mp3") == MediaDeletePolicy.MODE_FILE && MediaDeletePolicy.modeOf(1, "/storage/emulated/0/Music/a.mp3") == MediaDeletePolicy.MODE_FILE);
         check("在线地址/空路径 → 只删记录", MediaDeletePolicy.modeOf(3, "https://archive.org/download/x/a.mp3") == MediaDeletePolicy.MODE_RECORD_ONLY && MediaDeletePolicy.modeOf(3, null) == MediaDeletePolicy.MODE_RECORD_ONLY);
-        check("音乐/缓存可删，本地视频不让删", MediaDeletePolicy.canDelete(1, 1) && MediaDeletePolicy.canDelete(1, 2) && MediaDeletePolicy.canDelete(1, 3) && !MediaDeletePolicy.canDelete(2, 1) && MediaDeletePolicy.canDelete(2, 2));
+        check("音乐（本地/缓存/在线）都可删", MediaDeletePolicy.canDelete(1, 1) && MediaDeletePolicy.canDelete(1, 2) && MediaDeletePolicy.canDelete(1, 3));
+        check("视频：离线缓存可删、在线记录（误加进库的在线视频）也可删，只有本地视频文件不让删", MediaDeletePolicy.canDelete(2, 2) && MediaDeletePolicy.canDelete(2, 3) && !MediaDeletePolicy.canDelete(2, 1));
         check("缓存目录下一层文件允许删", MediaDeletePolicy.isSafeCacheFile(cdir, cdir + "/晴天.mp3"));
         check("目录外/带../子目录/目录本身/空 都拒绝", !MediaDeletePolicy.isSafeCacheFile(cdir, "/sdcard/晴天.mp3") && !MediaDeletePolicy.isSafeCacheFile(cdir, cdir + "/../x.mp3") && !MediaDeletePolicy.isSafeCacheFile(cdir, cdir + "/sub/a.mp3") && !MediaDeletePolicy.isSafeCacheFile(cdir, cdir) && !MediaDeletePolicy.isSafeCacheFile(cdir, ""));
         check("确认提示：本地/缓存/在线分别说明后果", MediaDeletePolicy.confirmHint(1).contains("手机存储") && MediaDeletePolicy.confirmHint(2).contains("缓存文件") && MediaDeletePolicy.confirmHint(3).contains("不会删除任何文件"));
+
+        System.out.println("== OnlineRecordPolicy: 在线记录规则 ==");
+        check("http/https 才算在线路径，本地路径/空不算", OnlineRecordPolicy.isOnlinePath("https://archive.org/download/x/a.mp4") && OnlineRecordPolicy.isOnlinePath("http://e.com/a.mp3") && !OnlineRecordPolicy.isOnlinePath("/storage/emulated/0/a.mp4") && !OnlineRecordPolicy.isOnlinePath("content://media/external/video/1") && !OnlineRecordPolicy.isOnlinePath(null));
+        check("从 archive.org 直链取 identifier（含 URL 编码文件名也行）", "abc_123".equals(OnlineRecordPolicy.archiveIdentifier("https://archive.org/download/abc_123/%E5%86%85%E9%99%A2%20a.mp4")));
+        check("取不到 identifier：无文件名/非 download 结构/含../空 都返回 null", OnlineRecordPolicy.archiveIdentifier("https://archive.org/download/abc_123") == null && OnlineRecordPolicy.archiveIdentifier("https://archive.org/details/abc_123") == null && OnlineRecordPolicy.archiveIdentifier("https://archive.org/download/../etc/passwd") == null && OnlineRecordPolicy.archiveIdentifier(null) == null);
+        check("本地库只放本地文件(1)与离线缓存(2)，在线记录(3)不混进本地库", OnlineRecordPolicy.belongsToLocalLibrary(1) && OnlineRecordPolicy.belongsToLocalLibrary(2) && !OnlineRecordPolicy.belongsToLocalLibrary(3));
+        check("缓存/在线记录显示存放地址/链接，本地文件不显示；文案区分", OnlineRecordPolicy.showStoredLink(2) && OnlineRecordPolicy.showStoredLink(3) && !OnlineRecordPolicy.showStoredLink(1) && "存放地址：".equals(OnlineRecordPolicy.linkLabel(2)) && "链接：".equals(OnlineRecordPolicy.linkLabel(3)));
 
         System.out.println("== ResumePolicy: 续播规则 ==");
         check("在线流不续播", ResumePolicy.resumePosition(3, 60_000L, 300_000L) == 0L);

@@ -64,6 +64,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -85,6 +88,7 @@ import com.qiusuo.media.Prefs
 import com.qiusuo.media.ProgressUi
 import com.qiusuo.media.domain.AudioEffectPolicy
 import com.qiusuo.media.domain.MediaDeletePolicy
+import com.qiusuo.media.domain.OnlineRecordPolicy
 import com.qiusuo.media.domain.ResumePolicy
 import com.qiusuo.media.domain.MediaDecodePolicy
 import com.qiusuo.media.data.MediaItem
@@ -363,7 +367,7 @@ private fun LibraryScreen(vm: AppViewModel) {
         }
 
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("${list.size} 个 · ${vm.playMode.label}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${list.size} 个 · ${vm.playMode.label} · 左滑可删", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { vm.playQueueFromCurrent() }) { Text("从头连播") }
         }
@@ -396,10 +400,40 @@ private fun LibraryScreen(vm: AppViewModel) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MediaRow(vm: AppViewModel, m: MediaItem, onClick: () -> Unit) {
+    val canDel = MediaDeletePolicy.canDelete(m.kind, m.sourceType)
+    val row: @Composable () -> Unit = { MediaRowContent(vm, m, onClick, canDel) }
+    if (canDel) {
+        // 左滑出现红色“删除”，松手弹确认框（由 vm.askDelete 挂起）；确认框关闭前条目自动弹回原位
+        val dismissState = rememberSwipeToDismissBoxState(
+            confirmValueChange = { v ->
+                if (v == SwipeToDismissBoxValue.EndToStart) vm.askDelete(m)
+                false
+            }
+        )
+        SwipeToDismissBox(
+            state = dismissState,
+            enableDismissFromStartToEnd = false,
+            backgroundContent = {
+                Box(
+                    Modifier.fillMaxSize().background(MaterialTheme.colorScheme.error).padding(horizontal = 22.dp),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    Text("删除", color = MaterialTheme.colorScheme.onError, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        ) { row() }
+    } else {
+        row()
+    }
+}
+
+@Composable
+private fun MediaRowContent(vm: AppViewModel, m: MediaItem, onClick: () -> Unit, canDel: Boolean) {
     Row(
-        Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clickable { onClick() }.background(MaterialTheme.colorScheme.background).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -422,6 +456,14 @@ private fun MediaRow(vm: AppViewModel, m: MediaItem, onClick: () -> Unit) {
                 if (MediaDecodePolicy.engineOf(m.engine) == MediaDecodePolicy.ENGINE_VLC) append(" · VLC 引擎")
             }
             Text(sub, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // 离线缓存显示存放地址、在线记录显示当时存的直链，方便核对与删除
+            if (OnlineRecordPolicy.showStoredLink(m.sourceType) && m.path.isNotBlank()) {
+                Text(
+                    OnlineRecordPolicy.linkLabel(m.sourceType) + m.path,
+                    fontSize = 9.sp, color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         IconButton(onClick = { vm.toggleFavorite(m) }) {
             Icon(
@@ -430,8 +472,8 @@ private fun MediaRow(vm: AppViewModel, m: MediaItem, onClick: () -> Unit) {
                 modifier = Modifier.size(18.dp)
             )
         }
-        // 音乐文件（本地/离线缓存）可删；本地视频不在这里删
-        if (m.kind == 1) {
+        // 可删的才给删除按钮：音乐（本地/缓存/在线）、离线缓存、在线记录（含视频）；本地视频文件不在这里删
+        if (canDel) {
             IconButton(onClick = { vm.askDelete(m) }) {
                 Icon(
                     Icons.Filled.Delete, "删除",
@@ -693,7 +735,7 @@ private fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             item { GroupTitle("关于") }
             item {
                 Text(
-                    "求索影音 1.6.1 · 音视频一体播放器\n双引擎：Media3 ExoPlayer（硬解优先）+ VideoLAN libVLC 3.6.5（开源兜底：AVI/WMV/ASF/RM/RMVB/APE、图形字幕、ExoPlayer 解码失败自动切换）\n视频横屏播放：顶栏「横屏/竖屏」一键切换，锁定传感器横屏（正/反横屏都行），横屏自动隐藏状态栏导航栏，退出播放页恢复跟随系统\n音乐播放：全屏播放页（点底部播放条打开），顺序/列表循环/单曲循环/随机四种播放模式一键切换，音效五档：标准/人声增强/臻享/动感低音/全景环绕（系统均衡器+低音增强+虚拟环绕，VLC 引擎走自带均衡器）\n下载与删除：在线视频只支持在线播放不提供下载，只有开源音乐可下载到本地；离线缓存管理页显示完整存放地址并可逐条删除；本地音乐在本地库行尾有删除按钮（系统确认后删除文件并移出媒体库）\n播放记录与续播：自动记录播放次数、最近播放、播放进度，首页「继续播放」与最近播放排序实时生效；看过的本地/缓存条目下次点播从上次位置接着播（不足 15 秒或离结尾不足 10 秒从头播，在线流不续播）\n其他优化：分类维度补齐「来源」（本地文件/离线缓存/在线开源）；设置里的「只在 Wi-Fi 下缓存」「缓存上限」真正生效（超出按最久未用清理旧缓存）；在线页首次进入自动加载热门开源条目；「我的→收藏」可查看并播放收藏内容；在线条目解析真实时长\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json 多源取最高版；完整包断点续传 + 大小/SHA-256 校验；轻量更新 web.json：侧车 web.json.sha256 逐文件校验大小与 SHA-256、版本三条件（清单版本≥最新包 / 基线=当前内容版本 / 满足 minAppVersion）判定、只留上一版、appReady 握手 10 秒未就绪自动回滚到上一版、APK 升级后旧覆盖层自动作废；握手成功后片头片尾/默认播放模式/默认倍速/分类维度顺序/在线源地址真正生效；启动自查 + 每 6 小时定时自查。",
+                    "求索影音 1.7.0 · 音视频一体播放器\n双引擎：Media3 ExoPlayer（硬解优先）+ VideoLAN libVLC 3.6.5（开源兜底：AVI/WMV/ASF/RM/RMVB/APE、图形字幕、ExoPlayer 解码失败自动切换）\n视频横屏播放：顶栏「横屏/竖屏」一键切换，锁定传感器横屏（正/反横屏都行），横屏自动隐藏状态栏导航栏，退出播放页恢复跟随系统\n音乐播放：全屏播放页（点底部播放条打开），顺序/列表循环/单曲循环/随机四种播放模式一键切换，音效五档：标准/人声增强/臻享/动感低音/全景环绕（系统均衡器+低音增强+虚拟环绕，VLC 引擎走自带均衡器）\n下载与删除：在线视频只支持在线播放不提供下载，只有开源音乐可下载到本地；离线缓存管理页显示完整存放地址并可逐条删除；本地库只显示本地文件与离线缓存，在线播放记录不再混进本地库；可删条目（音乐、离线缓存、在线记录）都支持左滑出现红色“删除”或点行尾垃圾桶，确认后删除，行内第二、三行显示存放地址/链接；点播放过的在线记录会先按 archive.org 重新解析最新直链，解析失败明确提示原因而不是黑屏\n播放记录与续播：自动记录播放次数、最近播放、播放进度，首页「继续播放」与最近播放排序实时生效；看过的本地/缓存条目下次点播从上次位置接着播（不足 15 秒或离结尾不足 10 秒从头播，在线流不续播）\n其他优化：分类维度补齐「来源」（本地文件/离线缓存/在线开源）；设置里的「只在 Wi-Fi 下缓存」「缓存上限」真正生效（超出按最久未用清理旧缓存）；在线页首次进入自动加载热门开源条目；「我的→收藏」可查看并播放收藏内容；在线条目解析真实时长\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json 多源取最高版；完整包断点续传 + 大小/SHA-256 校验；轻量更新 web.json：侧车 web.json.sha256 逐文件校验大小与 SHA-256、版本三条件（清单版本≥最新包 / 基线=当前内容版本 / 满足 minAppVersion）判定、只留上一版、appReady 握手 10 秒未就绪自动回滚到上一版、APK 升级后旧覆盖层自动作废；握手成功后片头片尾/默认播放模式/默认倍速/分类维度顺序/在线源地址真正生效；启动自查 + 每 6 小时定时自查。",
                     fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)
                 )
             }
@@ -816,7 +858,7 @@ private fun DeleteConfirmDialog(item: MediaItem, onDismiss: () -> Unit, onConfir
                 Text("类型：$src", fontSize = 12.sp)
                 if (item.path.isNotBlank()) {
                     Text(
-                        (if (item.sourceType == 2) "存放地址：" else "位置：") + item.path,
+                        OnlineRecordPolicy.linkLabel(item.sourceType) + item.path,
                         fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 4.dp)
                     )
@@ -833,7 +875,7 @@ private fun DeleteConfirmDialog(item: MediaItem, onDismiss: () -> Unit, onConfir
     )
 }
 
-/** 收藏页：视频 + 音乐收藏，点播即播；音乐行可删。 */
+/** 收藏页：视频 + 音乐收藏，点播即播；可删条目左滑或点垃圾桶删除，在线记录/缓存在行内显示链接/存放地址。 */
 @Composable
 private fun FavoritesScreen(vm: AppViewModel, onBack: () -> Unit) {
     BackHandler { onBack() }

@@ -137,6 +137,11 @@ class MediaDb(context: Context) : SQLiteOpenHelper(context, "qiusuo_media.db", n
         writableDatabase.execSQL("DELETE FROM media WHERE id=?", arrayOf(id))
     }
 
+    /** 在线记录重新解析出新的直链后更新路径（path 有 UNIQUE 约束，冲突时放弃更新，不崩）。 */
+    fun updatePath(id: Long, path: String) {
+        runCatching { writableDatabase.execSQL("UPDATE media SET path=? WHERE id=?", arrayOf(path, id)) }
+    }
+
     fun removeMissingLocal(existingPaths: Set<String>) {
         val db = writableDatabase
         val c = db.rawQuery("SELECT id, path FROM media WHERE sourceType=1", null)
