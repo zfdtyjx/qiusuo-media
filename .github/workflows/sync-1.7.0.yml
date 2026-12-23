@@ -1,0 +1,29 @@
+name: sync-1.7.0
+
+on:
+  push:
+    paths:
+      - ".release/source-zip-1.7.0.txt"
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 下载并校验 1.7.0 源码补丁后覆盖入库
+        run: |
+          set -euo pipefail
+          URL=$(tr -d '\r\n' < .release/source-zip-1.7.0.txt)
+          curl -L --retry 3 --fail --max-time 300 -o /tmp/src.zip "$URL"
+          echo "614bac37cd384c6fd935ef127f06b0ff9a395720144b285fec45bee3c4aec220  /tmp/src.zip" | sha256sum -c -
+          unzip -o /tmp/src.zip -d .
+          git config user.name "qiusuo-release-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -m "release: 1.7.0 源码（在线记录治理：本地库隔离/左滑删除/显示链接/重解析）"
+          git push origin HEAD:main
