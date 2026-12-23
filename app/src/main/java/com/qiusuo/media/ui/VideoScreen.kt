@@ -1,5 +1,9 @@
 package com.qiusuo.media.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,6 +33,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,27 +41,68 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import org.videolan.libvlc.util.VLCVideoLayout
 import com.qiusuo.media.AppViewModel
 import com.qiusuo.media.Prefs
+import com.qiusuo.media.domain.ScreenOrientationPolicy
 import java.util.Locale
 
 /**
- * 视频播放页：底部控制条、倍速、片头片尾跳过开关。
+ * 视频播放页：底部控制条、倍速、片头片尾跳过开关、横屏播放。
  * 画面两种引擎二选一：ExoPlayer（PlayerView）或 VLC 开源兜底引擎（VLCVideoLayout）；
  * 外挂字幕在 ExoPlayer 走 Media3 SubtitleConfiguration，在 VLC 走 addSlave。
+ * 横屏：顶栏“横屏/竖屏”按钮切方向（规则见 ScreenOrientationPolicy），横屏时隐藏状态栏/导航栏并收紧控制栏；
+ * 退出播放页恢复跟随系统方向。
  */
 @Composable
 fun VideoScreen(vm: AppViewModel) {
     BackHandler { vm.closeVideo() }
     var showSpeed by remember { mutableStateOf(false) }
     val dur = if (vm.duration > 0) vm.duration else 1L
+
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val compact = ScreenOrientationPolicy.compactControls(isLandscape)
+    val immersive = ScreenOrientationPolicy.shouldUseImmersive(
+        if (isLandscape) ScreenOrientationPolicy.MODE_LANDSCAPE else ScreenOrientationPolicy.MODE_FOLLOW_SYSTEM
+    )
+
+    // 横屏沉浸式：隐藏状态栏、导航栏，用户从边缘滑入时临时显示
+    DisposableEffect(immersive) {
+        val window = activity?.window
+        val controller = if (window != null) WindowCompat.getInsetsController(window, window.decorView) else null
+        if (immersive) {
+            controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller?.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            if (immersive) controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // 退出播放页（关闭按钮/返回键）恢复跟随系统方向，不把横屏锁定带到音乐页
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching {
+                activity?.requestedOrientation =
+                    ScreenOrientationPolicy.toAndroidRequestedOrientation(ScreenOrientationPolicy.onExit())
+            }
+        }
+    }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         if (vm.usingVlc) {
@@ -82,7 +128,8 @@ fun VideoScreen(vm: AppViewModel) {
 
         // 顶栏
         Row(
-            Modifier.fillMaxWidth().background(Color(0x99000000)).padding(horizontal = 8.dp, vertical = 6.dp),
+            Modifier.fillMaxWidth().background(Color(0x99000000))
+                .padding(horizontal = 8.dp, vertical = if (compact) 0.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = { vm.closeVideo() }) {
@@ -99,6 +146,15 @@ fun VideoScreen(vm: AppViewModel) {
                     color = Color(0xFFBDBDBD), fontSize = 10.sp
                 )
             }
+            TextButton(onClick = {
+                val next = ScreenOrientationPolicy.toggle(isLandscape)
+                activity?.requestedOrientation = ScreenOrientationPolicy.toAndroidRequestedOrientation(next)
+            }) {
+                Text(
+                    ScreenOrientationPolicy.buttonLabel(isLandscape),
+                    color = Color.White, fontSize = 12.sp
+                )
+            }
             TextButton(onClick = { Prefs.skipEnabled = !Prefs.skipEnabled }) {
                 Text(if (Prefs.skipEnabled) "跳过开" else "跳过关", color = Color(0xFFFFCDD2), fontSize = 11.sp)
             }
@@ -107,7 +163,7 @@ fun VideoScreen(vm: AppViewModel) {
         // 底栏
         Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = 8.dp)
+                .background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = if (compact) 2.dp else 8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(fmtDuration(vm.position), color = Color.White, fontSize = 10.sp)
@@ -155,16 +211,28 @@ fun VideoScreen(vm: AppViewModel) {
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    "队列 ${vm.queueItems.size} 条 · ${vm.playMode.label}",
-                    color = Color(0xFFBDBDBD), fontSize = 10.sp,
-                    modifier = Modifier.clickable { vm.closeVideo() }
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("外挂字幕自动加载（同名 .srt/.ass/.vtt）", color = Color(0xFF9E9E9E), fontSize = 9.sp)
+            if (!compact) {
+                Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(
+                        "队列 ${vm.queueItems.size} 条 · ${vm.playMode.label}",
+                        color = Color(0xFFBDBDBD), fontSize = 10.sp,
+                        modifier = Modifier.clickable { vm.closeVideo() }
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("外挂字幕自动加载（同名 .srt/.ass/.vtt）", color = Color(0xFF9E9E9E), fontSize = 9.sp)
+                }
+                Spacer(Modifier.height(2.dp))
             }
-            Spacer(Modifier.height(2.dp))
         }
     }
+}
+
+/** 从 Compose 的 Context 里找到宿主 Activity（用于切屏幕方向和沉浸式）。 */
+private fun Context.findActivity(): Activity? {
+    var c: Context? = this
+    while (c is ContextWrapper) {
+        if (c is Activity) return c
+        c = c.baseContext
+    }
+    return null
 }

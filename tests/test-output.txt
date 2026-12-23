@@ -155,4 +155,15 @@
   PASS  标题猜测去 (HDR)：Big Buck Bunny (HDR).mp4
   PASS  标题猜测保留年份：2008 Big Buck Bunny.mp4
   PASS  basename 去目录与扩展名
-== 结果：通过 145，失败 0 ==
+== ScreenOrientationPolicy: 视频横屏播放 ==
+  PASS  竖屏时点按钮 → 锁横屏
+  PASS  横屏时点按钮 → 锁竖屏
+  PASS  退出播放页 → 恢复跟随系统
+  PASS  只有横屏模式用沉浸式全屏
+  PASS  非横屏时按钮文案=横屏
+  PASS  横屏时按钮文案=竖屏
+  PASS  横屏控制栏紧凑、竖屏不紧凑
+  PASS  锁横屏 → SENSOR_LANDSCAPE(6)
+  PASS  锁竖屏 → SENSOR_PORTRAIT(7)
+  PASS  跟随系统/未知模式 → UNSPECIFIED(-1)
+== 结果：通过 155，失败 0 ==

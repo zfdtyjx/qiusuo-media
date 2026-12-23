@@ -621,7 +621,7 @@ private fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             item { GroupTitle("关于") }
             item {
                 Text(
-                    "求索影音 1.1.0 · 音视频一体播放器\n双引擎：Media3 ExoPlayer（硬解优先）+ VideoLAN libVLC 3.6.5（开源兜底：AVI/WMV/ASF/RM/RMVB/APE、图形字幕、ExoPlayer 解码失败自动切换）\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json，资源热更新 web.json（覆盖层 10 秒未就绪自动回滚）。",
+                    "求索影音 1.2.0 · 音视频一体播放器\n双引擎：Media3 ExoPlayer（硬解优先）+ VideoLAN libVLC 3.6.5（开源兜底：AVI/WMV/ASF/RM/RMVB/APE、图形字幕、ExoPlayer 解码失败自动切换）\n视频横屏播放：顶栏「横屏/竖屏」一键切换，锁定传感器横屏（正/反横屏都行），横屏自动隐藏状态栏导航栏，退出播放页恢复跟随系统\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json，资源热更新 web.json（覆盖层 10 秒未就绪自动回滚）。",
                     fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)
                 )
             }

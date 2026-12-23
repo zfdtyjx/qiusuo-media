@@ -201,6 +201,21 @@ public class MediaDomainPolicyTest {
         check("标题猜测保留年份：2008 Big Buck Bunny.mp4", "2008 Big Buck Bunny".equals(MediaClassifyPolicy.guessTitle("2008 Big Buck Bunny.mp4")));
         check("basename 去目录与扩展名", "晴天".equals(MediaClassifyPolicy.baseNameOf("/storage/music/晴天.mp3")));
 
+        System.out.println("== ScreenOrientationPolicy: 视频横屏播放 ==");
+        check("竖屏时点按钮 → 锁横屏", ScreenOrientationPolicy.toggle(false) == ScreenOrientationPolicy.MODE_LANDSCAPE);
+        check("横屏时点按钮 → 锁竖屏", ScreenOrientationPolicy.toggle(true) == ScreenOrientationPolicy.MODE_PORTRAIT);
+        check("退出播放页 → 恢复跟随系统", ScreenOrientationPolicy.onExit() == ScreenOrientationPolicy.MODE_FOLLOW_SYSTEM);
+        check("只有横屏模式用沉浸式全屏", ScreenOrientationPolicy.shouldUseImmersive(ScreenOrientationPolicy.MODE_LANDSCAPE)
+                && !ScreenOrientationPolicy.shouldUseImmersive(ScreenOrientationPolicy.MODE_PORTRAIT)
+                && !ScreenOrientationPolicy.shouldUseImmersive(ScreenOrientationPolicy.MODE_FOLLOW_SYSTEM));
+        check("非横屏时按钮文案=横屏", "横屏".equals(ScreenOrientationPolicy.buttonLabel(false)));
+        check("横屏时按钮文案=竖屏", "竖屏".equals(ScreenOrientationPolicy.buttonLabel(true)));
+        check("横屏控制栏紧凑、竖屏不紧凑", ScreenOrientationPolicy.compactControls(true) && !ScreenOrientationPolicy.compactControls(false));
+        check("锁横屏 → SENSOR_LANDSCAPE(6)", ScreenOrientationPolicy.toAndroidRequestedOrientation(ScreenOrientationPolicy.MODE_LANDSCAPE) == 6);
+        check("锁竖屏 → SENSOR_PORTRAIT(7)", ScreenOrientationPolicy.toAndroidRequestedOrientation(ScreenOrientationPolicy.MODE_PORTRAIT) == 7);
+        check("跟随系统/未知模式 → UNSPECIFIED(-1)", ScreenOrientationPolicy.toAndroidRequestedOrientation(ScreenOrientationPolicy.MODE_FOLLOW_SYSTEM) == -1
+                && ScreenOrientationPolicy.toAndroidRequestedOrientation(99) == -1);
+
         System.out.println("== 结果：通过 " + passed + "，失败 " + failed + " ==");
         if (failed > 0) System.exit(1);
     }
