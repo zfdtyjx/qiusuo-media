@@ -110,6 +110,22 @@ class MediaDb(context: Context) : SQLiteOpenHelper(context, "qiusuo_media.db", n
         )
     }
 
+    /** 一条开始播放：播放次数 +1，记最近播放时间，进度从 0 重新记。 */
+    fun markPlayed(id: Long) {
+        writableDatabase.execSQL(
+            "UPDATE media SET lastPlayed=?, playCount=playCount+1, lastPositionMs=0 WHERE id=?",
+            arrayOf(System.currentTimeMillis(), id)
+        )
+    }
+
+    /** 记住当前播放进度（不增加播放次数）。 */
+    fun updatePosition(id: Long, position: Long) {
+        writableDatabase.execSQL(
+            "UPDATE media SET lastPositionMs=?, lastPlayed=? WHERE id=?",
+            arrayOf(position, System.currentTimeMillis(), id)
+        )
+    }
+
     fun savePosition(id: Long, position: Long) {
         writableDatabase.execSQL(
             "UPDATE media SET lastPositionMs=?, lastPlayed=?, playCount=playCount+1 WHERE id=?",

@@ -5,7 +5,7 @@ UI 参照华为/荣耀音乐的「白底 + 红色主色 + 分组卡片 + 底部�
 
 - 包名：`com.qiusuo.media`
 - 技术栈：Kotlin · Jetpack Compose Material3 · AndroidX Media3（ExoPlayer + MediaSessionService）· VideoLAN libVLC 3.6.5（开源兜底引擎）· OkHttp · Coil
-- 版本：1.4.0（versionCode 5）
+- 版本：1.5.0（versionCode 6）
 - minSdk 24 / targetSdk 35 / compileSdk 35
 
 ## 功能
@@ -14,21 +14,22 @@ UI 参照华为/荣耀音乐的「白底 + 红色主色 + 分组卡片 + 底部�
 | --- | --- |
 | 本地扫描 | MediaStore 双路扫描（视频/音频），文件名+容器+时长+分辨率打标，同目录同名外挂字幕自动匹配（.srt/.ass/.vtt） |
 | 双引擎万能解码 | ExoPlayer 主引擎（硬解优先、后台播放）；VLC 开源兜底引擎（AVI / WMV / ASF / RM / RMVB / APE / 图形字幕），ExoPlayer 运行时解码失败自动切 VLC 续播，队列/播放模式/倍速/片头片尾跳过两个引擎一致 |
-| 分类 | 维度：文件夹 / 时长段 / 清晰度 / 格式 / 来源；维度内可按名称、时长、大小、添加时间、最近播放排序 |
+| 分类 | 维度：文件夹 / 时长段 / 清晰度 / 格式 / 来源（本地文件 / 离线缓存 / 在线开源）；维度内可按名称、时长、大小、添加时间、最近播放排序 |
 | 连播 | 队列锁定「点播时的分类排序」，播放模式：顺序 / 列表循环 / 单曲循环 / 随机，列表循环＝一直播下去 |
+| 播放记录与续播 | 自动记录播放次数、最近播放、播放进度（每 3 秒记一次＋暂停/退出时记）；首页「继续播放」带进度条；本地/缓存条目点播自动从上次位置续播（不足 15 秒或离结尾不足 10 秒从头，在线流不续播）。规则类 `ResumePolicy` |
 | 视频跳片头片尾 | 可配置秒数（默认片头 15s、片尾 10s），仅视频、仅播放中生效，片尾触发直接跳下一条 |
 | 横屏播放 | 视频页顶栏「横屏/竖屏」按钮：锁传感器横屏（正/反横屏随重力切换）或锁竖屏；横屏时隐藏状态栏/导航栏沉浸式全屏、控制栏收紧少挡画面；退出播放页恢复跟随系统（规则类 `domain/ScreenOrientationPolicy.java`） |
 | 音乐播放 | 点底部迷你播放条进入全屏音乐播放页：上一首/播放暂停/下一首/进度拖动；播放模式四种一键切（顺序播放 / 列表循环 / 单曲循环 / 随机播放）；音效五档（标准 / 人声增强 / 臻享 / 动感低音 / 全景环绕），ExoPlayer 走系统 Equalizer+BassBoost+Virtualizer，VLC 引擎走 libVLC 自带均衡器，规则类 `domain/AudioEffectPolicy.java` |
 | 在线开源 | Internet Archive advancedsearch + metadata；只保留 licenseurl 含 creativecommons / publicdomain 的条目 |
 | 缓存 | HttpResumable 断点续传 → 大小校验 → 落 `filesDir/cache_media` → 入库为「离线缓存」，断网可检索播放 |
-| 下载与删除 | 在线视频只支持在线播放、不提供下载；只有开源音乐可下载到本地；「离线缓存管理」页显示缓存目录与每条完整存放地址（可长按复制），可逐条删除文件；本地库音乐行尾有删除按钮（系统确认后删文件并移出媒体库），正在播的条目被删会自动停播。规则类 `CacheDownloadPolicy` / `MediaDeletePolicy` |
+| 下载与删除 | 在线视频只支持在线播放、不提供下载；只有开源音乐可下载到本地（「只在 Wi-Fi 下缓存」开关生效；超出缓存上限按最久未用自动清理旧缓存）；「离线缓存管理」页显示缓存目录与每条完整存放地址（可长按复制），可逐条删除文件；本地库音乐行尾有删除按钮（系统确认后删文件并移出媒体库），正在播的条目被删会自动停播。规则类 `CacheDownloadPolicy` / `MediaDeletePolicy` |
 | 更新 | GitHub 双仓：源码仓 `qiusuo-media` + 发布仓 `qiusuo-media-releases`；version.json 版本清单、web.json 资源热更新（覆盖层 appReady 握手 + 10 秒超时回滚） |
 
 ## 目录
 
 ```
 app/src/main/java/com/qiusuo/media/
-  domain/      纯 Java 规则类（零 Android 依赖，可电脑端单测；MediaDecodePolicy 负责 EXO/VLC 路由与回退，ScreenOrientationPolicy 负责横屏规则，AudioEffectPolicy 负责音效预设，CacheDownloadPolicy 负责在线下载限制，MediaDeletePolicy 负责删除方式判定）
+  domain/      纯 Java 规则类（零 Android 依赖，可电脑端单测；MediaDecodePolicy 负责 EXO/VLC 路由与回退，ScreenOrientationPolicy 负责横屏规则，AudioEffectPolicy 负责音效预设，CacheDownloadPolicy 负责在线下载限制，MediaDeletePolicy 负责删除方式判定，ResumePolicy 负责续播规则）
   data/        Model / MediaDb(SQLiteOpenHelper) / Scanner
   online/      ArchiveOrg 开源源解析
   playback/    PlaybackService（MediaSessionService + ExoPlayer）/ VlcEngine（libVLC 兜底引擎）/ AudioEffects（系统音效）
@@ -66,12 +67,12 @@ gradle -p . :app:assembleRelease
 ## 测试
 
 ```bash
-javac -encoding UTF-8 -d out/domain app/src/main/java/com/qiusuo/media/domain/{UpdateGuard,UpdatePolicy,UpdateProgressPolicy,OverlayReadyPolicy,MediaDecodePolicy,CacheBudgetPolicy,MediaClassifyPolicy,WebOverlayPolicy,ScreenOrientationPolicy,AudioEffectPolicy,CacheDownloadPolicy,MediaDeletePolicy}.java
+javac -encoding UTF-8 -d out/domain app/src/main/java/com/qiusuo/media/domain/{UpdateGuard,UpdatePolicy,UpdateProgressPolicy,OverlayReadyPolicy,MediaDecodePolicy,CacheBudgetPolicy,MediaClassifyPolicy,WebOverlayPolicy,ScreenOrientationPolicy,AudioEffectPolicy,CacheDownloadPolicy,MediaDeletePolicy,ResumePolicy}.java
 javac -encoding UTF-8 -cp out/domain -d out/domain tests/MediaDomainPolicyTest.java
 java -cp out/domain com.qiusuo.media.domain.MediaDomainPolicyTest
 ```
 
-当前 181 项全过（输出见 `tests/test-output.txt`）。
+当前 187 项全过（输出见 `tests/test-output.txt`）。
 
 ## 发版
 

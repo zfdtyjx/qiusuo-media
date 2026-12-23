@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -180,7 +181,7 @@ fun VideoScreen(vm: AppViewModel) {
                     Icon(Icons.Filled.FastRewind, "-10s", tint = Color.White)
                 }
                 IconButton(onClick = { vm.previous() }) {
-                    Icon(Icons.Filled.SkipNext, "上一个", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Filled.SkipPrevious, "上一个", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
                 IconButton(onClick = { vm.togglePlay() }) {
                     Icon(

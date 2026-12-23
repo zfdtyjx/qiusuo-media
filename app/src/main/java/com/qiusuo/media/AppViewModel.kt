@@ -2,8 +2,11 @@ package com.qiusuo.media
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Context
 import android.content.IntentSender
 import android.provider.MediaStore
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -35,6 +38,7 @@ import com.qiusuo.media.domain.HttpResumable
 import com.qiusuo.media.domain.MediaClassifyPolicy
 import com.qiusuo.media.domain.MediaDecodePolicy
 import com.qiusuo.media.domain.OverlayReadyPolicy
+import com.qiusuo.media.domain.ResumePolicy
 import com.qiusuo.media.domain.UpdateGuard
 import com.qiusuo.media.domain.UpdatePolicy
 import com.qiusuo.media.domain.UpdateProgressPolicy
@@ -95,6 +99,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 当前音效预设：standard / vocal / zunxiang / bass / immersive。 */
     var audioEffect by mutableStateOf(AudioEffectPolicy.normalizeId(Prefs.audioEffect))
     private var fxSession = -1
+
+    // 播放记录/续播：记播放次数、最近播放、当前进度（纯规则见 ResumePolicy）
+    private var playCountedId = -1L
+    private var lastSavedAt = 0L
+    private var lastSavedPos = -1L
 
     // ---------- 删除 / 离线缓存管理 ----------
     /** 等待用户确认删除的条目（UI 弹确认框）。 */
@@ -232,6 +241,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             base.map { it.qualityTag }.filter { it.isNotBlank() }.distinct().forEach { out.add(Category("quality", it)) }
         }
         base.map { it.container }.filter { it.isNotBlank() }.distinct().sorted().forEach { out.add(Category("format", it)) }
+        // 来源维度：本地文件 / 离线缓存 / 在线开源
+        base.map { sourceLabel(it) }.distinct().forEach { out.add(Category("source", it)) }
         return out
     }
 
@@ -307,8 +318,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { vlc?.stop() }
         }
         val item = list[index]
+        val startPos = ResumePolicy.resumePosition(item.sourceType, item.lastPositionMs, item.durationMs)
         val mediaItems = list.map { toMedia3(it) }
-        c.setMediaItems(mediaItems, index, 0L)
+        c.setMediaItems(mediaItems, index, startPos)
         applyPlayMode(playMode)
         c.prepare()
         c.play()
@@ -316,7 +328,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         playingId = item.id
         playingTitle = item.title
         playingKind = item.kind
-        position = 0L
+        position = startPos
+        trackStarted(item.id)
     }
 
     private fun startVlc(list: List<MediaItem>, index: Int) {
@@ -335,6 +348,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             e.setAudioEffect(audioEffect)
             e.play(item.path, item.subtitlePath)
             e.setRate(speed)
+            val startPos = ResumePolicy.resumePosition(item.sourceType, item.lastPositionMs, item.durationMs)
+            if (startPos > 0) {
+                position = startPos
+                viewModelScope.launch {
+                    delay(900)
+                    if (usingVlc && playingId == item.id) {
+                        vlc?.seekTo(startPos)
+                        lastSavedPos = startPos
+                        lastSavedAt = System.currentTimeMillis()
+                    }
+                }
+            }
+            trackStarted(item.id)
         } catch (t: Throwable) {
             usingVlc = false
             isPlaying = false
@@ -415,15 +441,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun togglePlay() {
         if (usingVlc) {
+            if (vlc?.isPlaying() == true) saveNow()
             vlc?.toggle()
             return
         }
         val c = controller ?: return
-        if (c.isPlaying) c.pause() else c.play()
+        if (c.isPlaying) { saveNow(); c.pause() } else c.play()
     }
 
     fun next() {
-        if (usingVlc) vlcAdvance(auto = false) else controller?.seekToNextMediaItem()
+        if (usingVlc) { vlcAdvance(auto = false); return }
+        val c = controller ?: return
+        if (c.hasNextMediaItem()) { c.seekToNextMediaItem(); return }
+        if (playMode == PlayMode.ORDER) {
+            // 顺序播放到最后一个：停住并把进度放到末尾
+            saveNow()
+            c.pause()
+            val d = c.duration
+            if (d > 0) { c.seekTo(d); position = d }
+            toast = "已是最后一条"
+        } else if (c.mediaItemCount > 0) {
+            c.seekToDefaultPosition(0)
+        }
     }
 
     fun previous() {
@@ -522,6 +561,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (len > 0) duration = len
                     val playingNow = v.isPlaying()
                     if (isPlaying != playingNow) isPlaying = playingNow
+                    if (playingNow) maybeSavePosition(position, duration)
                     // 片头片尾跳过（VLC 引擎路径，规则同 ExoPlayer）
                     if (Prefs.skipEnabled && playingNow && playingKind == 2 && duration > 0) {
                         val intro = Prefs.introSkipSec * 1000L
@@ -549,7 +589,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         playingKind = it0.kind
                     }
                     lastSkipItem = -1L
+                    // ExoPlayer 自动切到下一首时，也要记播放次数/最近播放
+                    if (c.isPlaying) trackStarted(id)
                 }
+                if (c.isPlaying) maybeSavePosition(position, duration)
                 // 片头片尾跳过（只对视频、只在播放中）
                 if (Prefs.skipEnabled && c.isPlaying && playingKind == 2 && duration > 0) {
                     val intro = Prefs.introSkipSec * 1000L
@@ -563,6 +606,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    // ---------- 播放记录 / 续播 ----------
+
+    /** 一条开始播放：播放次数 +1、记最近播放时间，内存同步刷新（不整表重查）。 */
+    private fun trackStarted(id: Long) {
+        if (id <= 0 || id == playCountedId) return
+        playCountedId = id
+        lastSavedAt = 0L
+        lastSavedPos = -1L
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { db.markPlayed(id) }
+            val now = System.currentTimeMillis()
+            items = items.map {
+                if (it.id == id) it.copy(playCount = it.playCount + 1, lastPlayed = now, lastPositionMs = 0L) else it
+            }
+        }
+    }
+
+    /** 播放中每 3 秒且进度变了 1.2 秒以上，记一次进度（供“继续播放”和续播用）。 */
+    private fun maybeSavePosition(pos: Long, dur: Long) {
+        val id = playingId
+        if (id <= 0) return
+        val now = System.currentTimeMillis()
+        if (now - lastSavedAt < 3000L) return
+        if (lastSavedPos >= 0 && kotlin.math.abs(pos - lastSavedPos) < 1200L) return
+        lastSavedAt = now
+        lastSavedPos = pos
+        val toSave = ResumePolicy.positionToSave(pos, dur)
+        viewModelScope.launch { withContext(Dispatchers.IO) { db.updatePosition(id, toSave) } }
+    }
+
+    /** 立刻把当前进度写库（暂停、顺序播到末尾、退出时调用）。 */
+    private fun saveNow() {
+        val id = playingId
+        if (id <= 0) return
+        val pos = if (usingVlc) (vlc?.positionMs() ?: 0L) else (controller?.currentPosition ?: 0L)
+        val dur = if (usingVlc) (vlc?.durationMs() ?: 0L) else (controller?.duration ?: 0L)
+        lastSavedAt = System.currentTimeMillis()
+        lastSavedPos = pos
+        val toSave = ResumePolicy.positionToSave(pos, dur)
+        viewModelScope.launch { withContext(Dispatchers.IO) { db.updatePosition(id, toSave) } }
     }
 
     // ---------- 资源覆盖层（框架第 10 条：appReady 握手 + 10 秒超时回滚） ----------
@@ -613,8 +698,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun switchOnlineType(video: Boolean) {
+        if (onlineVideo == video && (onlineResults.isNotEmpty() || onlineLoading)) return
         onlineVideo = video
-        if (onlineQuery.isNotBlank()) onlineSearch(onlineQuery)
+        onlineResults = emptyList()
+        onlineError = ""
+        onlineSearch(onlineQuery)
+    }
+
+    /** 首次进在线页自动拉一批热门开源条目（空查询按下载量排）。 */
+    fun ensureOnlineLoaded() {
+        if (onlineLoading || onlineResults.isNotEmpty() || onlineError.isNotBlank()) return
+        onlineSearch(onlineQuery)
     }
 
     /** 在线播放：先解析直链，解析成功立刻入队播放。 */
@@ -634,7 +728,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 album = resolved.license,
                 path = resolved.streamUrl,
                 container = resolved.ext,
-                durationBucket = MediaClassifyPolicy.durationBucket(0, if (resolved.video) 2 else 1),
+                durationMs = resolved.durationMs,
+                durationBucket = MediaClassifyPolicy.durationBucket(resolved.durationMs, if (resolved.video) 2 else 1),
                 engine = MediaDecodePolicy.route(MediaDecodePolicy.containerOf("x." + resolved.ext), "", "", false),
                 searchBlob = MediaClassifyPolicy.searchBlob(resolved.title, resolved.creator)
             )
@@ -658,6 +753,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             toast = CacheDownloadPolicy.denyReason(track.video)
             return
         }
+        if (Prefs.wifiOnlyCache && !isOnWifi()) {
+            toast = "已开启“只在 Wi-Fi 下缓存”，当前不是 Wi-Fi 网络，未开始下载（可在 设置→缓存 里关闭）"
+            return
+        }
         if (cacheBusy) { toast = "已有缓存在进行中"; return }
         cacheBusy = true
         progress = ProgressUi(title = "缓存：${track.title}", line = "正在解析直链…")
@@ -667,7 +766,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (!CacheDownloadPolicy.canDownload(resolved.video)) throw java.io.IOException(CacheDownloadPolicy.denyReason(resolved.video))
                 val app = getApplication<Application>()
                 val dir = File(cacheDirForDisplay()).apply { mkdirs() }
-                val fileName = safeName(resolved.title) + "." + resolved.ext
+                // 文件名 = 标题 + 标识后 10 位，避免同名条目互相覆盖
+                val idSuffix = safeName(track.identifier).takeLast(10)
+                val fileName = safeName(resolved.title) + (if (idSuffix.isNotBlank()) "-$idSuffix" else "") + "." + resolved.ext
                 val target = File(dir, fileName)
                 if (target.exists() && target.length() > MIN_CACHED_BYTES) {
                     toast = "已缓存过该条目"
@@ -704,16 +805,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     path = target.absolutePath,
                     size = target.length(),
                     container = resolved.ext,
-                    durationBucket = MediaClassifyPolicy.durationBucket(0, if (resolved.video) 2 else 1),
+                    durationMs = resolved.durationMs,
+                    durationBucket = MediaClassifyPolicy.durationBucket(resolved.durationMs, if (resolved.video) 2 else 1),
                     engine = MediaDecodePolicy.route(MediaDecodePolicy.containerOf(target.name), "", "", false),
                     searchBlob = MediaClassifyPolicy.searchBlob(resolved.title, resolved.creator, "离线缓存")
                 )
-                withContext(Dispatchers.IO) { db.upsertAll(listOf(m)) }
+                val evicted = withContext(Dispatchers.IO) {
+                    db.upsertAll(listOf(m))
+                    enforceCacheBudget(target.absolutePath)
+                }
                 refresh()
                 progress = progress?.copy(permille = 1000, done = true, line = "已缓存：" + UpdateProgressPolicy.humanSize(target.length()))
                 delay(UpdateProgressPolicy.MIN_COMPLETION_HOLD_MS)
                 progress = null
-                toast = "缓存完成，可在本地库“离线缓存”里找到"
+                toast = "缓存完成，可在「离线缓存」里找到" +
+                    if (evicted > 0) "；超出 ${Prefs.cacheMaxMb}MB 上限，已按最久未用清理 $evicted 个旧缓存" else ""
             } catch (e: Exception) {
                 progress = progress?.copy(error = "缓存失败：${e.message}")
                 delay(1500)
@@ -723,6 +829,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 cacheBusy = false
             }
         }
+    }
+
+    /** 是否在 Wi-Fi（或有线）网络下；仅 Wi-Fi 缓存开关用。 */
+    private fun isOnWifi(): Boolean {
+        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        val n = cm.activeNetwork ?: return true
+        val caps = cm.getNetworkCapabilities(n) ?: return true
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
+    /** 缓存上限清理：超出设置上限时按“最久未用”删旧缓存文件（跳过刚下的和正在播的），须在 IO 线程调用。 */
+    private fun enforceCacheBudget(keepPath: String): Int {
+        val limit = Prefs.cacheMaxMb.toLong() * 1024L * 1024L
+        val cached = db.all().filter { it.sourceType == 2 }.sortedWith(compareBy({ it.lastPlayed }, { it.id }))
+        var total = cached.sumOf { it.size }
+        if (total <= limit) return 0
+        val dir = cacheDirForDisplay()
+        var n = 0
+        for (m in cached) {
+            if (total <= limit) break
+            if (m.path == keepPath || m.id == playingId) continue
+            if (MediaDeletePolicy.isSafeCacheFile(dir, m.path)) runCatching { File(m.path).delete() }
+            db.remove(m.id)
+            total -= m.size
+            n++
+        }
+        return n
     }
 
     // ---------- 离线缓存管理 / 删除 ----------
@@ -920,6 +1053,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         s.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(80).ifBlank { "media" }
 
     override fun onCleared() {
+        runCatching {
+            val id = playingId
+            if (id > 0) {
+                val pos = if (usingVlc) (vlc?.positionMs() ?: 0L) else (controller?.currentPosition ?: 0L)
+                val dur = if (usingVlc) (vlc?.durationMs() ?: 0L) else (controller?.duration ?: 0L)
+                db.updatePosition(id, ResumePolicy.positionToSave(pos, dur))
+            }
+        }
         super.onCleared()
         runCatching { PlaybackService.releaseAudioEffect() }
         runCatching { vlc?.release() }

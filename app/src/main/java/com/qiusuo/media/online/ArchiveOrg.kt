@@ -88,6 +88,7 @@ object ArchiveOrg {
         var bestName: String? = null
         var bestFmt = ""
         var bestSize = 0L
+        var bestLenMs = 0L
         for (fmt in prefer) {
             for (i in 0 until files.length()) {
                 val f = files.optJSONObject(i) ?: continue
@@ -98,6 +99,7 @@ object ArchiveOrg {
                 val size = f.optString("size").toLongOrNull() ?: 0L
                 if (size in 1..200_000L) continue
                 bestName = name; bestFmt = fmt; bestSize = size
+                bestLenMs = parseLengthMs(f.optString("length"))
                 break
             }
             if (bestName != null) break
@@ -105,7 +107,19 @@ object ArchiveOrg {
         val name = bestName ?: return@withContext null
         val ext = name.substringAfterLast('.', "mp4").lowercase()
         val url = "https://archive.org/download/${track.identifier}/" + enc(name).replace("+", "%20")
-        track.copy(streamUrl = url, ext = ext)
+        track.copy(streamUrl = url, ext = ext, durationMs = bestLenMs)
+    }
+
+    /** Internet Archive 的 length 可能是秒数（"182.35"）或时分秒（"3:02" / "1:02:03"）。 */
+    private fun parseLengthMs(raw: String): Long {
+        val t = raw.trim()
+        if (t.isEmpty()) return 0L
+        t.toDoubleOrNull()?.let { return if (it > 0) (it * 1000).toLong() else 0L }
+        val parts = t.split(":").mapNotNull { it.trim().toDoubleOrNull() }
+        if (parts.isEmpty()) return 0L
+        var sec = 0.0
+        for (p in parts) sec = sec * 60 + p
+        return if (sec > 0) (sec * 1000).toLong() else 0L
     }
 
     private fun isFreeLicense(url: String?): Boolean {

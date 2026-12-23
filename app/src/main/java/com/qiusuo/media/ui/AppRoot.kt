@@ -85,6 +85,7 @@ import com.qiusuo.media.Prefs
 import com.qiusuo.media.ProgressUi
 import com.qiusuo.media.domain.AudioEffectPolicy
 import com.qiusuo.media.domain.MediaDeletePolicy
+import com.qiusuo.media.domain.ResumePolicy
 import com.qiusuo.media.domain.MediaDecodePolicy
 import com.qiusuo.media.data.MediaItem
 import com.qiusuo.media.data.PlayMode
@@ -101,6 +102,7 @@ fun AppRoot(vm: AppViewModel) {
     var tab by remember { mutableStateOf(0) }
     var settingsOpen by remember { mutableStateOf(false) }
     var cacheOpen by remember { mutableStateOf(false) }
+    var favOpen by remember { mutableStateOf(false) }
 
     // 本地音乐（MediaStore content://）删除要系统弹窗确认：拉起系统删除请求，回来再回调
     val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
@@ -113,6 +115,7 @@ fun AppRoot(vm: AppViewModel) {
     BackHandler(enabled = vm.showVideo) { vm.closeVideo() }
     BackHandler(enabled = !vm.showVideo && settingsOpen) { settingsOpen = false }
     BackHandler(enabled = !vm.showVideo && !settingsOpen && cacheOpen) { cacheOpen = false }
+    BackHandler(enabled = !vm.showVideo && !settingsOpen && !cacheOpen && favOpen) { favOpen = false }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -149,7 +152,7 @@ fun AppRoot(vm: AppViewModel) {
                 1 -> LibraryScreen(vm)
                 2 -> OnlineScreen(vm)
                 3 -> QueueScreen(vm)
-                else -> MineScreen(vm, onOpenSettings = { settingsOpen = true }, onOpenCache = { cacheOpen = true })
+                else -> MineScreen(vm, onOpenSettings = { settingsOpen = true }, onOpenCache = { cacheOpen = true }, onOpenFavorites = { favOpen = true })
             }
         }
     }
@@ -158,6 +161,7 @@ fun AppRoot(vm: AppViewModel) {
     if (vm.nowPlayingOpen && vm.playingKind != 2) MusicScreen(vm)
     if (settingsOpen) SettingsScreen(vm) { settingsOpen = false }
     if (cacheOpen) CacheScreen(vm) { cacheOpen = false }
+    if (favOpen) FavoritesScreen(vm) { favOpen = false }
     // 删除确认弹窗（本地音乐/缓存音乐/在线记录，按来源显示不同后果）
     vm.pendingDelete?.let { item ->
         DeleteConfirmDialog(
@@ -304,6 +308,13 @@ private fun ContinueCard(m: MediaItem, onClick: () -> Unit) {
             Text(if (m.isVideo) "视频" else "音乐", fontSize = 10.sp, color = MaterialTheme.colorScheme.primary)
             Text(m.title, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
             Text(fmtDuration(m.durationMs), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val pct = ResumePolicy.progressPermille(m.lastPositionMs, m.durationMs)
+            if (pct >= 0) {
+                LinearProgressIndicator(
+                    progress = { pct / 1000f },
+                    modifier = Modifier.fillMaxWidth().height(3.dp).padding(top = 4.dp)
+                )
+            }
         }
     }
 }
@@ -452,6 +463,7 @@ private fun OnlineScreen(vm: AppViewModel) {
                 TextButton(onClick = { vm.onlineSearch(vm.onlineQuery) }) { Text("搜索") }
             }
         )
+        LaunchedEffect(vm.onlineVideo) { vm.ensureOnlineLoaded() }
         Text(
             "来源：Internet Archive（只保留 licenseurl 含 creativecommons / publicdomain 的条目）· 在线视频只在线播放，只有开源音乐可下载到本地",
             fontSize = 10.sp,
@@ -533,7 +545,7 @@ private fun QueueScreen(vm: AppViewModel) {
 // ---------------- 我的 ----------------
 
 @Composable
-private fun MineScreen(vm: AppViewModel, onOpenSettings: () -> Unit, onOpenCache: () -> Unit) {
+private fun MineScreen(vm: AppViewModel, onOpenSettings: () -> Unit, onOpenCache: () -> Unit, onOpenFavorites: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -550,11 +562,14 @@ private fun MineScreen(vm: AppViewModel, onOpenSettings: () -> Unit, onOpenCache
                 Column {
                     MenuRow(Icons.Filled.VideoLibrary, "本地媒体", "视频 ${vm.count(2)} 个 · 音乐 ${vm.count(1)} 首", { vm.scan() })
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MenuRow(Icons.Filled.Favorite, "收藏", "视频 ${vm.favorites(2).size} · 音乐 ${vm.favorites(1).size}") { vm.notify("收藏在本地库列表右上角的心形按钮里切换") }
+                    MenuRow(Icons.Filled.Favorite, "收藏", "视频 ${vm.favorites(2).size} · 音乐 ${vm.favorites(1).size} · 点击查看并播放", onOpenFavorites)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     MenuRow(Icons.Filled.Cloud, "离线缓存", "已下载 ${vm.cachedItems().size} 个 · ${com.qiusuo.media.domain.UpdateProgressPolicy.humanSize(vm.cachedTotalBytes())} · 看存放地址、删除", onOpenCache)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MenuRow(Icons.Filled.CheckCircle, "异常文件", "${vm.abnormal().size} 个（解析不完整）", { vm.notify("异常文件：" + (vm.abnormal().take(3).joinToString("、") { it.title }.ifBlank { "无" })) })
+                    MenuRow(Icons.Filled.CheckCircle, "异常文件", "${vm.abnormal().size} 个（解析不完整）", {
+                        val ab = vm.abnormal()
+                        vm.notify(if (ab.isEmpty()) "没有异常文件，全部解析正常" else "异常文件：" + ab.take(3).joinToString("、") { it.title } + if (ab.size > 3) " 等 ${ab.size} 个" else "")
+                    })
                 }
             }
         }
@@ -677,7 +692,7 @@ private fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             item { GroupTitle("关于") }
             item {
                 Text(
-                    "求索影音 1.4.0 · 音视频一体播放器\n双引擎：Media3 ExoPlayer（硬解优先）+ VideoLAN libVLC 3.6.5（开源兜底：AVI/WMV/ASF/RM/RMVB/APE、图形字幕、ExoPlayer 解码失败自动切换）\n视频横屏播放：顶栏「横屏/竖屏」一键切换，锁定传感器横屏（正/反横屏都行），横屏自动隐藏状态栏导航栏，退出播放页恢复跟随系统\n音乐播放：全屏播放页（点底部播放条打开），顺序/列表循环/单曲循环/随机四种播放模式一键切换，音效五档：标准/人声增强/臻享/动感低音/全景环绕（系统均衡器+低音增强+虚拟环绕，VLC 引擎走自带均衡器）\n下载与删除：在线视频只支持在线播放不提供下载，只有开源音乐可下载到本地；离线缓存管理页显示完整存放地址并可逐条删除；本地音乐在本地库行尾有删除按钮（系统确认后删除文件并移出媒体库）\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json，资源热更新 web.json（覆盖层 10 秒未就绪自动回滚）。",
+                    "求索影音 1.5.0 · 音视频一体播放器\n双引擎：Media3 ExoPlayer（硬解优先）+ VideoLAN libVLC 3.6.5（开源兜底：AVI/WMV/ASF/RM/RMVB/APE、图形字幕、ExoPlayer 解码失败自动切换）\n视频横屏播放：顶栏「横屏/竖屏」一键切换，锁定传感器横屏（正/反横屏都行），横屏自动隐藏状态栏导航栏，退出播放页恢复跟随系统\n音乐播放：全屏播放页（点底部播放条打开），顺序/列表循环/单曲循环/随机四种播放模式一键切换，音效五档：标准/人声增强/臻享/动感低音/全景环绕（系统均衡器+低音增强+虚拟环绕，VLC 引擎走自带均衡器）\n下载与删除：在线视频只支持在线播放不提供下载，只有开源音乐可下载到本地；离线缓存管理页显示完整存放地址并可逐条删除；本地音乐在本地库行尾有删除按钮（系统确认后删除文件并移出媒体库）\n播放记录与续播：自动记录播放次数、最近播放、播放进度，首页「继续播放」与最近播放排序实时生效；看过的本地/缓存条目下次点播从上次位置接着播（不足 15 秒或离结尾不足 10 秒从头播，在线流不续播）\n其他优化：分类维度补齐「来源」（本地文件/离线缓存/在线开源）；设置里的「只在 Wi-Fi 下缓存」「缓存上限」真正生效（超出按最久未用清理旧缓存）；在线页首次进入自动加载热门开源条目；「我的→收藏」可查看并播放收藏内容；在线条目解析真实时长\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json，资源热更新 web.json（覆盖层 10 秒未就绪自动回滚）。",
                     fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)
                 )
             }
@@ -815,4 +830,39 @@ private fun DeleteConfirmDialog(item: MediaItem, onDismiss: () -> Unit, onConfir
         confirmButton = { TextButton(onClick = onConfirm) { Text("删除", color = MaterialTheme.colorScheme.primary) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )
+}
+
+/** 收藏页：视频 + 音乐收藏，点播即播；音乐行可删。 */
+@Composable
+private fun FavoritesScreen(vm: AppViewModel, onBack: () -> Unit) {
+    BackHandler { onBack() }
+    val list = (vm.favorites(2) + vm.favorites(1)).sortedByDescending { it.lastPlayed }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onBack) { Text("返回") }
+            Column(Modifier.weight(1f)) {
+                Text("我的收藏", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text("视频 ${vm.favorites(2).size} 个 · 音乐 ${vm.favorites(1).size} 首", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (list.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("还没有收藏，在本地库列表点心形按钮即可收藏", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            LazyColumn(Modifier.fillMaxSize()) {
+                itemsIndexed(list) { index, m ->
+                    MediaRow(vm, m, onClick = {
+                        vm.playFrom(list, index)
+                        if (m.kind == 2) vm.showVideo = true
+                    })
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
+                }
+                item { Spacer(Modifier.height(12.dp)) }
+            }
+        }
+    }
 }

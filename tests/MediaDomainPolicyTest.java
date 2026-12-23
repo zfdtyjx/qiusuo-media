@@ -249,6 +249,14 @@ public class MediaDomainPolicyTest {
         check("目录外/带../子目录/目录本身/空 都拒绝", !MediaDeletePolicy.isSafeCacheFile(cdir, "/sdcard/晴天.mp3") && !MediaDeletePolicy.isSafeCacheFile(cdir, cdir + "/../x.mp3") && !MediaDeletePolicy.isSafeCacheFile(cdir, cdir + "/sub/a.mp3") && !MediaDeletePolicy.isSafeCacheFile(cdir, cdir) && !MediaDeletePolicy.isSafeCacheFile(cdir, ""));
         check("确认提示：本地/缓存/在线分别说明后果", MediaDeletePolicy.confirmHint(1).contains("手机存储") && MediaDeletePolicy.confirmHint(2).contains("缓存文件") && MediaDeletePolicy.confirmHint(3).contains("不会删除任何文件"));
 
+        System.out.println("== ResumePolicy: 续播规则 ==");
+        check("在线流不续播", ResumePolicy.resumePosition(3, 60_000L, 300_000L) == 0L);
+        check("不足 15 秒不续播", ResumePolicy.resumePosition(1, 14_999L, 300_000L) == 0L);
+        check("本地/缓存 15 秒以上从上次位置续播", ResumePolicy.resumePosition(1, 60_000L, 300_000L) == 60_000L && ResumePolicy.resumePosition(2, 60_000L, 0L) == 60_000L);
+        check("离结尾不足 10 秒从头播", ResumePolicy.resumePosition(1, 295_000L, 300_000L) == 0L && ResumePolicy.resumePosition(1, 290_000L, 300_000L) == 290_000L);
+        check("进度保存：结尾 500ms 内归 0，负数归 0，中间原样", ResumePolicy.positionToSave(299_600L, 300_000L) == 0L && ResumePolicy.positionToSave(-5L, 300_000L) == 0L && ResumePolicy.positionToSave(120_000L, 300_000L) == 120_000L);
+        check("进度千分比：60s/300s=200，不足 15s 或未知时长返回 -1", ResumePolicy.progressPermille(60_000L, 300_000L) == 200 && ResumePolicy.progressPermille(5_000L, 300_000L) == -1 && ResumePolicy.progressPermille(60_000L, 0L) == -1);
+
         System.out.println("== 结果：通过 " + passed + "，失败 " + failed + " ==");
         if (failed > 0) System.exit(1);
     }
