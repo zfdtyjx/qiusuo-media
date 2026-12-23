@@ -1,0 +1,29 @@
+name: sync-1.6.1
+
+on:
+  push:
+    paths:
+      - ".release/source-zip-1.6.1.txt"
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 下载并校验 1.6.1 源码补丁后覆盖入库
+        run: |
+          set -euo pipefail
+          URL=$(tr -d '\r\n' < .release/source-zip-1.6.1.txt)
+          curl -L --retry 3 --fail --max-time 300 -o /tmp/src.zip "$URL"
+          echo "aaa94ececa9f8ab9439d792b615389196b149084d6355bbb0df9b6eb8111c796  /tmp/src.zip" | sha256sum -c -
+          unzip -o /tmp/src.zip -d .
+          git config user.name "qiusuo-release-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -m "release: 1.6.1 源码（设置页背景修复 + 检查更新四源短超时+即时提示）"
+          git push origin HEAD:main
