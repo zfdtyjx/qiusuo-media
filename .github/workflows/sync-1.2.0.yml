@@ -1,0 +1,29 @@
+name: sync-1.2.0-source
+
+on:
+  push:
+    paths:
+      - ".release/source-zip-1.2.0.txt"
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 下载并校验 1.2.0 源码包后提交
+        run: |
+          set -euo pipefail
+          URL=$(tr -d '\r\n' < .release/source-zip-1.2.0.txt)
+          curl -L --retry 3 --fail --max-time 300 -o /tmp/src.zip "$URL"
+          echo "ad99a83c9d1fa047c5a48b63717e97fd93fe4512c2bda6bfbcd6c856a3e0b6b5  /tmp/src.zip" | sha256sum -c -
+          unzip -o /tmp/src.zip -d .
+          git config user.name "qiusuo-release-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -m "feat(1.2.0): 视频横屏播放（横竖屏切换 + 沉浸式全屏 + 紧凑控制栏，ScreenOrientationPolicy）"
+          git push origin HEAD:main
