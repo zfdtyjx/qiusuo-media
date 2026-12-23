@@ -4,9 +4,13 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.Configuration
+import android.media.AudioManager
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,20 +35,26 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -56,8 +66,13 @@ import androidx.media3.ui.PlayerView
 import org.videolan.libvlc.util.VLCVideoLayout
 import com.qiusuo.media.AppViewModel
 import com.qiusuo.media.Prefs
+import com.qiusuo.media.domain.ABRepeatPolicy
+import com.qiusuo.media.domain.AspectRatioPolicy
 import com.qiusuo.media.domain.ScreenOrientationPolicy
+import com.qiusuo.media.domain.VideoGesturePolicy
 import java.util.Locale
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 /**
  * 视频播放页：底部控制条、倍速、片头片尾跳过开关、横屏播放。
@@ -65,20 +80,64 @@ import java.util.Locale
  * 外挂字幕在 ExoPlayer 走 Media3 SubtitleConfiguration，在 VLC 走 addSlave。
  * 横屏：顶栏“横屏/竖屏”按钮切方向（规则见 ScreenOrientationPolicy），横屏时隐藏状态栏/导航栏并收紧控制栏；
  * 退出播放页恢复跟随系统方向。
+ * 手势（对标 VLC for Android / MX Player，规则见 VideoGesturePolicy）：
+ * 左侧竖滑=亮度、右侧竖滑=音量、横滑=快进快退（松手才跳）、双击=播放/暂停。
+ * 画面比例：适应/铺满/裁剪（ExoPlayer resizeMode）；A-B 复读、睡眠定时与音乐页共用一套 VM 状态。
  */
 @Composable
 fun VideoScreen(vm: AppViewModel) {
     BackHandler { vm.closeVideo() }
     var showSpeed by remember { mutableStateOf(false) }
+    var showTimer by remember { mutableStateOf(false) }
+    var hint by remember { mutableStateOf("") }
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    // 控制层自动隐藏（对标 VLC/MX Player）：播放中 3.5 秒无操作自动收起，点画面再唤出；暂停时常显
+    var controlsVisible by remember { mutableStateOf(true) }
+    var tick by remember { mutableIntStateOf(0) }
     val dur = if (vm.duration > 0) vm.duration else 1L
 
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
+    val audioMgr = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val compact = ScreenOrientationPolicy.compactControls(isLandscape)
     val immersive = ScreenOrientationPolicy.shouldUseImmersive(
         if (isLandscape) ScreenOrientationPolicy.MODE_LANDSCAPE else ScreenOrientationPolicy.MODE_FOLLOW_SYSTEM
     )
+
+    fun currentBrightness(): Float {
+        val b = activity?.window?.attributes?.screenBrightness ?: -1f
+        return if (b < 0f) 0.5f else b
+    }
+    fun applyBrightness(v: Float) {
+        val w = activity?.window ?: return
+        val lp = w.attributes
+        lp.screenBrightness = VideoGesturePolicy.clamp(v).coerceIn(0.01f, 1f)
+        w.attributes = lp
+    }
+    fun volumeRatio(): Float {
+        val m = audioMgr ?: return 0f
+        val max = m.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        return m.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / max
+    }
+    fun applyVolume(v: Float) {
+        val m = audioMgr ?: return
+        val max = m.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        m.setStreamVolume(AudioManager.STREAM_MUSIC, (VideoGesturePolicy.clamp(v) * max).roundToInt().coerceIn(0, max), 0)
+    }
+
+    // 横屏默认「裁剪」铺满全屏（保持画面比例、裁掉少量边缘，不留大黑边）；用户仍可点顶栏「比例·…」切回适应/铺满
+    LaunchedEffect(isLandscape) {
+        if (isLandscape && vm.aspectIdx == AspectRatioPolicy.FIT) vm.setAspect(AspectRatioPolicy.ZOOM)
+    }
+
+    // 播放中 3.5 秒无任何操作（换条/点按钮/拖手势都会 bump tick）→ 自动隐藏顶栏、进度条和底部按钮
+    LaunchedEffect(controlsVisible, tick, showSpeed, showTimer, vm.isPlaying, vm.playingId) {
+        if (controlsVisible) {
+            delay(3500)
+            if (vm.isPlaying && !showSpeed && !showTimer) controlsVisible = false
+        }
+    }
 
     // 横屏沉浸式：隐藏状态栏、导航栏，用户从边缘滑入时临时显示
     DisposableEffect(immersive) {
@@ -95,12 +154,18 @@ fun VideoScreen(vm: AppViewModel) {
         }
     }
 
-    // 退出播放页（关闭按钮/返回键）恢复跟随系统方向，不把横屏锁定带到音乐页
+    // 退出播放页（关闭按钮/返回键）恢复跟随系统方向、恢复系统亮度，不把横屏锁定带到音乐页
     DisposableEffect(Unit) {
         onDispose {
             runCatching {
                 activity?.requestedOrientation =
                     ScreenOrientationPolicy.toAndroidRequestedOrientation(ScreenOrientationPolicy.onExit())
+                val w = activity?.window
+                if (w != null) {
+                    val lp = w.attributes
+                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    w.attributes = lp
+                }
             }
         }
     }
@@ -122,14 +187,100 @@ fun VideoScreen(vm: AppViewModel) {
                         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
                     }
                 },
-                update = { view -> view.player = vm.controller },
+                update = { view ->
+                    view.player = vm.controller
+                    view.resizeMode = when (vm.aspectIdx) {
+                        AspectRatioPolicy.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                        AspectRatioPolicy.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    }
+                },
                 modifier = Modifier.fillMaxSize()
             )
         }
 
-        // 顶栏
-        Row(
+        // 手势层：双击播放/暂停；左侧竖滑亮度、右侧竖滑音量、横滑快进快退（松手才 seek）
+        Box(
+            Modifier.fillMaxSize()
+                .onSizeChanged { boxSize = it }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = { controlsVisible = !controlsVisible; tick++ },
+                        onDoubleTap = { vm.togglePlay(); tick++ }
+                    )
+                }
+                .pointerInput(Unit) {
+                    var mode = 0
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var startX = 0f
+                    var startLevel = 0f
+                    var startPos = 0L
+                    detectDragGestures(
+                        onDragStart = { off ->
+                            tick++
+                            mode = 0; totalDx = 0f; totalDy = 0f
+                            startX = off.x
+                            startPos = vm.position
+                        },
+                        onDrag = { change, drag ->
+                            change.consume()
+                            totalDx += drag.x
+                            totalDy += drag.y
+                            val w = boxSize.width.toFloat()
+                            val h = boxSize.height.toFloat()
+                            if (mode == 0 && (kotlin.math.abs(totalDx) > 24f || kotlin.math.abs(totalDy) > 24f)) {
+                                mode = VideoGesturePolicy.decide(totalDx, totalDy, startX, w)
+                                startLevel = when (mode) {
+                                    VideoGesturePolicy.BRIGHTNESS -> currentBrightness()
+                                    VideoGesturePolicy.VOLUME -> volumeRatio()
+                                    else -> 0f
+                                }
+                            }
+                            when (mode) {
+                                VideoGesturePolicy.BRIGHTNESS -> {
+                                    val v = VideoGesturePolicy.adjustLevel(startLevel, totalDy, h)
+                                    applyBrightness(v)
+                                    hint = "亮度 ${VideoGesturePolicy.levelPercent(v)}"
+                                }
+                                VideoGesturePolicy.VOLUME -> {
+                                    val v = VideoGesturePolicy.adjustLevel(startLevel, totalDy, h)
+                                    applyVolume(v)
+                                    hint = "音量 ${VideoGesturePolicy.levelPercent(v)}"
+                                }
+                                VideoGesturePolicy.SEEK -> {
+                                    val target = VideoGesturePolicy.seekTarget(startPos, totalDx, w, vm.duration)
+                                    val delta = target - startPos
+                                    hint = (if (delta >= 0) "快进 +" else "快退 ") + fmtDuration(kotlin.math.abs(delta)) + " → " + fmtDuration(target)
+                                }
+                            }
+                        },
+                        onDragEnd = {
+                            if (mode == VideoGesturePolicy.SEEK) {
+                                val target = VideoGesturePolicy.seekTarget(startPos, totalDx, boxSize.width.toFloat(), vm.duration)
+                                vm.seekTo(target)
+                            }
+                            hint = ""; mode = 0; totalDx = 0f; totalDy = 0f
+                        },
+                        onDragCancel = { hint = ""; mode = 0; totalDx = 0f; totalDy = 0f }
+                    )
+                }
+        )
+
+        // 手势/操作提示浮层
+        if (hint.isNotBlank()) {
+            Surface(
+                color = Color(0xCC000000), shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.align(Alignment.Center)
+            ) {
+                Text(hint, color = Color.White, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            }
+        }
+
+        // 顶栏（随控制层自动隐藏；触摸任意位置会重置 3.5 秒计时）
+        if (controlsVisible) Row(
             Modifier.fillMaxWidth().background(Color(0x99000000))
+                .pointerInput(Unit) { awaitPointerEventScope { while (true) { awaitPointerEvent(); tick++ } } }
                 .padding(horizontal = 8.dp, vertical = if (compact) 0.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -143,9 +294,18 @@ fun VideoScreen(vm: AppViewModel) {
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    "引擎 ${vm.engineLabel()} · 跳过片头 ${Prefs.introSkipSec}s / 片尾 ${Prefs.outroSkipSec}s " + if (Prefs.skipEnabled) "已开启" else "已关闭",
-                    color = Color(0xFFBDBDBD), fontSize = 10.sp
+                    "引擎 ${vm.engineLabel()} · 智能跳过" + (if (Prefs.skipEnabled) "开" else "关") +
+                        " · 片头 " + (if (vm.introMarkMs > 0) fmtDuration(vm.introMarkMs) else "未设") +
+                        " · 片尾 " + (if (vm.outroMarkMs > 0) fmtDuration(vm.outroMarkMs) else "未设"),
+                    color = Color(0xFFBDBDBD), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
+                if (!compact) Text(
+                    "手势：左侧竖滑亮度 · 右侧竖滑音量 · 横滑快进快退 · 双击暂停",
+                    color = Color(0xFF9E9E9E), fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+            TextButton(onClick = { vm.cycleAspect() }) {
+                Text("比例·${AspectRatioPolicy.label(vm.aspectIdx)}", color = Color.White, fontSize = 11.sp)
             }
             TextButton(onClick = {
                 val next = ScreenOrientationPolicy.toggle(isLandscape)
@@ -161,10 +321,12 @@ fun VideoScreen(vm: AppViewModel) {
             }
         }
 
-        // 底栏
-        Column(
+        // 底栏（进度条+按钮，播放中 3.5 秒无操作自动隐藏）
+        if (controlsVisible) Column(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = if (compact) 2.dp else 8.dp)
+                .background(Color(0x99000000))
+                .pointerInput(Unit) { awaitPointerEventScope { while (true) { awaitPointerEvent(); tick++ } } }
+                .padding(horizontal = 12.dp, vertical = if (compact) 2.dp else 8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(fmtDuration(vm.position), color = Color.White, fontSize = 10.sp)
@@ -195,9 +357,25 @@ fun VideoScreen(vm: AppViewModel) {
                 IconButton(onClick = { vm.next() }) {
                     Icon(Icons.Filled.SkipNext, "下一个", tint = Color.White)
                 }
-                TextButton(onClick = { showSpeed = true }) {
+                TextButton(onClick = { showSpeed = !showSpeed }) {
                     Text(String.format(Locale.US, "%.2fx", vm.speed).trimEnd('0').trimEnd('.'), color = Color.White, fontSize = 12.sp)
                 }
+                TextButton(onClick = { vm.cycleABRepeat() }) {
+                    Text(ABRepeatPolicy.stageLabel(vm.abStage), color = if (vm.abStage != 0) Color(0xFFFFCDD2) else Color.White, fontSize = 11.sp)
+                }
+                TextButton(onClick = { showTimer = !showTimer }) {
+                    Text("定时·${vm.sleepLabel()}", color = Color.White, fontSize = 11.sp)
+                }
+            }
+            // 智能片头片尾：播到片头结束点「设片头」、播到片尾开始点「设片尾」，同文件夹剧集共用；没设过不自动跳
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { vm.markIntroHere(); tick++ }) { Text("设片头", color = Color(0xFFB3E5FC), fontSize = 11.sp) }
+                TextButton(onClick = { vm.markOutroHere(); tick++ }) { Text("设片尾", color = Color(0xFFB3E5FC), fontSize = 11.sp) }
+                TextButton(onClick = { vm.clearSkipMarksHere(); tick++ }) { Text("清标记", color = Color(0xFFBDBDBD), fontSize = 11.sp) }
+                Text(
+                    "当前 片头 ${if (vm.introMarkMs > 0) fmtDuration(vm.introMarkMs) else "未设"} / 片尾 ${if (vm.outroMarkMs > 0) fmtDuration(vm.outroMarkMs) else "未设"}",
+                    color = Color(0xFFBDBDBD), fontSize = 10.sp, maxLines = 1
+                )
             }
             if (showSpeed) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
@@ -209,6 +387,33 @@ fun VideoScreen(vm: AppViewModel) {
                                 label = { Text("${s}x", fontSize = 10.sp) }
                             )
                         }
+                    }
+                }
+            }
+            if (showTimer) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.padding(2.dp)) {
+                        FilterChip(
+                            selected = vm.sleepEndAt == 0L && !vm.sleepAtTrackEnd,
+                            onClick = { vm.setSleepMinutes(0); showTimer = false },
+                            label = { Text("关", fontSize = 10.sp) }
+                        )
+                    }
+                    listOf(15, 30, 45, 60).forEach { m ->
+                        Box(Modifier.padding(2.dp)) {
+                            FilterChip(
+                                selected = vm.sleepPresetMin == m,
+                                onClick = { vm.setSleepMinutes(m); showTimer = false },
+                                label = { Text("${m}分", fontSize = 10.sp) }
+                            )
+                        }
+                    }
+                    Box(Modifier.padding(2.dp)) {
+                        FilterChip(
+                            selected = vm.sleepAtTrackEnd,
+                            onClick = { vm.setSleepAtTrackEnd(); showTimer = false },
+                            label = { Text("播完当前", fontSize = 10.sp) }
+                        )
                     }
                 }
             }

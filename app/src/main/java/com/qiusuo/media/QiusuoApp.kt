@@ -36,6 +36,7 @@ object Prefs {
     const val KEY_WEB_VERSION_NAME = "web_content_version_name"
     const val KEY_OVERLAY_APK = "overlay_apk_version"
     const val KEY_CATEGORY_PRESET = "category_preset"
+    const val KEY_LAST_SCAN = "last_scan_at"
 
     fun init(context: Context) {
         sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -92,6 +93,33 @@ object Prefs {
     var overlayApkVersion: String
         get() = sp.getString(KEY_OVERLAY_APK, "") ?: ""
         set(v) = sp.edit().putString(KEY_OVERLAY_APK, v).apply()
+
+    // ---- 智能跳过片头片尾标记：本片标记 + 同文件夹剧集共用标记（没设过=0，不瞎跳）----
+    private const val MARK_PREFIX = "skip_mark_"
+    private fun folderKey(folder: String) = Integer.toHexString(folder.hashCode())
+    fun itemIntro(id: Long): Long = sp.getLong("${MARK_PREFIX}item_intro_$id", 0L)
+    fun itemOutro(id: Long): Long = sp.getLong("${MARK_PREFIX}item_outro_$id", 0L)
+    fun seriesIntro(folder: String): Long = if (folder.isBlank()) 0L else sp.getLong("${MARK_PREFIX}series_intro_${folderKey(folder)}", 0L)
+    fun seriesOutro(folder: String): Long = if (folder.isBlank()) 0L else sp.getLong("${MARK_PREFIX}series_outro_${folderKey(folder)}", 0L)
+    fun setItemIntro(id: Long, ms: Long) { sp.edit().putLong("${MARK_PREFIX}item_intro_$id", ms).apply() }
+    fun setItemOutro(id: Long, ms: Long) { sp.edit().putLong("${MARK_PREFIX}item_outro_$id", ms).apply() }
+    fun setSeriesIntro(folder: String, ms: Long) { if (folder.isNotBlank()) sp.edit().putLong("${MARK_PREFIX}series_intro_${folderKey(folder)}", ms).apply() }
+    fun setSeriesOutro(folder: String, ms: Long) { if (folder.isNotBlank()) sp.edit().putLong("${MARK_PREFIX}series_outro_${folderKey(folder)}", ms).apply() }
+    fun clearSkipMarks(id: Long, folder: String) {
+        val e = sp.edit().remove("${MARK_PREFIX}item_intro_$id").remove("${MARK_PREFIX}item_outro_$id")
+        if (folder.isNotBlank()) e.remove("${MARK_PREFIX}series_intro_${folderKey(folder)}").remove("${MARK_PREFIX}series_outro_${folderKey(folder)}")
+        e.apply()
+    }
+    fun clearAllSkipMarks() {
+        val e = sp.edit()
+        sp.all.keys.filter { it.startsWith(MARK_PREFIX) }.forEach { e.remove(it) }
+        e.apply()
+    }
+
+    /** 上次成功扫描本地媒体的时间（0=从没扫过）：只有首次启动才自动扫一遍，之后不再每次进 App 都扫。 */
+    var lastScanAt: Long
+        get() = sp.getLong(KEY_LAST_SCAN, 0L)
+        set(v) = sp.edit().putLong(KEY_LAST_SCAN, v).apply()
 
     /** web.json 下发的分类维度顺序（逗号分隔，如 folder,duration,quality,format,source）。 */
     var categoryPreset: String

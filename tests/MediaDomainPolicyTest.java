@@ -279,6 +279,35 @@ public class MediaDomainPolicyTest {
         check("进度保存：结尾 500ms 内归 0，负数归 0，中间原样", ResumePolicy.positionToSave(299_600L, 300_000L) == 0L && ResumePolicy.positionToSave(-5L, 300_000L) == 0L && ResumePolicy.positionToSave(120_000L, 300_000L) == 120_000L);
         check("进度千分比：60s/300s=200，不足 15s 或未知时长返回 -1", ResumePolicy.progressPermille(60_000L, 300_000L) == 200 && ResumePolicy.progressPermille(5_000L, 300_000L) == -1 && ResumePolicy.progressPermille(60_000L, 0L) == -1);
 
+        System.out.println("== SleepTimerPolicy: 睡眠定时 ==");
+        check("剩余秒向上取整；未设置/已到点返回 0", SleepTimerPolicy.remainSec(10_500L, 9_000L) == 2 && SleepTimerPolicy.remainSec(0L, 100L) == 0 && SleepTimerPolicy.remainSec(100L, 100L) == 0);
+        check("到点判定：只有设置了且 now>=end 才触发", SleepTimerPolicy.shouldFire(100L, 100L) && !SleepTimerPolicy.shouldFire(100L, 99L) && !SleepTimerPolicy.shouldFire(0L, 9_999L));
+        check("剩余时间格式：65 秒=01:05，3661 秒=1:01:01，0=00:00", "01:05".equals(SleepTimerPolicy.formatRemain(65)) && "1:01:01".equals(SleepTimerPolicy.formatRemain(3661)) && "00:00".equals(SleepTimerPolicy.formatRemain(0)));
+        check("定时标签：关闭/倒计时/播完当前首", "关".equals(SleepTimerPolicy.label(0L, 100L, false)) && "00:10".equals(SleepTimerPolicy.label(10_000L, 0L, false)) && "播完当前首".equals(SleepTimerPolicy.label(10_000L, 0L, true)));
+
+        System.out.println("== ABRepeatPolicy: A-B 复读 ==");
+        check("阶段循环：关→设A→生效→关", ABRepeatPolicy.nextStage(ABRepeatPolicy.STAGE_OFF) == ABRepeatPolicy.STAGE_A_SET && ABRepeatPolicy.nextStage(ABRepeatPolicy.STAGE_A_SET) == ABRepeatPolicy.STAGE_ACTIVE && ABRepeatPolicy.nextStage(ABRepeatPolicy.STAGE_ACTIVE) == ABRepeatPolicy.STAGE_OFF);
+        check("合法区间：B 晚于 A 至少 1 秒", ABRepeatPolicy.isValidRange(1000L, 2000L) && !ABRepeatPolicy.isValidRange(1000L, 1900L) && !ABRepeatPolicy.isValidRange(2000L, 2000L) && !ABRepeatPolicy.isValidRange(2000L, 1000L));
+        check("只在生效阶段且播到 B 点才跳回 A", ABRepeatPolicy.shouldLoop(2, 2000L, 1000L, 2000L) && !ABRepeatPolicy.shouldLoop(2, 1999L, 1000L, 2000L) && !ABRepeatPolicy.shouldLoop(1, 3000L, 1000L, 2000L));
+        check("阶段文案", "A-B".equals(ABRepeatPolicy.stageLabel(0)) && "A-B·已设A".equals(ABRepeatPolicy.stageLabel(1)) && "A-B循环中".equals(ABRepeatPolicy.stageLabel(2)));
+
+        System.out.println("== VideoGesturePolicy: 视频手势 ==");
+        check("横滑为主→快进快退；竖滑落左 35%→亮度、右 35%→音量、中间不响应", VideoGesturePolicy.decide(80f, 10f, 200f, 1000f) == VideoGesturePolicy.SEEK && VideoGesturePolicy.decide(5f, -60f, 100f, 1000f) == VideoGesturePolicy.BRIGHTNESS && VideoGesturePolicy.decide(5f, -60f, 900f, 1000f) == VideoGesturePolicy.VOLUME && VideoGesturePolicy.decide(5f, -60f, 500f, 1000f) == VideoGesturePolicy.NONE);
+        check("整屏宽度横滑=120 秒，限幅 ±300 秒", VideoGesturePolicy.seekDeltaMs(1000f, 1000f) == 120000L && VideoGesturePolicy.seekDeltaMs(-1000f, 1000f) == -120000L && VideoGesturePolicy.seekDeltaMs(99999f, 1000f) == 300000L && VideoGesturePolicy.seekDeltaMs(-99999f, 1000f) == -300000L);
+        check("快进快退目标钳在 0..时长", VideoGesturePolicy.seekTarget(10_000L, -500f, 1000f, 300_000L) == 0L && VideoGesturePolicy.seekTarget(290_000L, 500f, 1000f, 300_000L) == 300_000L && VideoGesturePolicy.seekTarget(100_000L, 250f, 1000f, 300_000L) == 130_000L);
+        check("纵向调节：上滑增大、下滑减小、钳在 0..1；百分比文案", Math.abs(VideoGesturePolicy.adjustLevel(0.5f, -250f, 1000f) - 0.75f) < 1e-4f && Math.abs(VideoGesturePolicy.adjustLevel(0.5f, 250f, 1000f) - 0.25f) < 1e-4f && VideoGesturePolicy.adjustLevel(0.9f, -9999f, 1000f) == 1f && VideoGesturePolicy.adjustLevel(0.1f, 9999f, 1000f) == 0f && "75%".equals(VideoGesturePolicy.levelPercent(0.75f)));
+
+        System.out.println("== AspectRatioPolicy: 画面比例 ==");
+        check("比例循环：适应→铺满→裁剪→适应，文案对应", AspectRatioPolicy.next(0) == 1 && AspectRatioPolicy.next(1) == 2 && AspectRatioPolicy.next(2) == 0 && "适应".equals(AspectRatioPolicy.label(0)) && "铺满".equals(AspectRatioPolicy.label(1)) && "裁剪".equals(AspectRatioPolicy.label(2)));
+
+        System.out.println("== SkipMarkPolicy: 智能跳过片头片尾 ==");
+        check("生效标记：本片优先，其次同文件夹剧集共用，都没有=0 不跳", SkipMarkPolicy.effectiveIntro(15000L, 20000L) == 15000L && SkipMarkPolicy.effectiveIntro(0L, 20000L) == 20000L && SkipMarkPolicy.effectiveIntro(0L, 0L) == 0L && SkipMarkPolicy.effectiveOutro(1200000L, 1250000L) == 1200000L && SkipMarkPolicy.effectiveOutro(0L, 0L) == 0L);
+        check("片头标记合法：>0 且小于时长-5秒；没设/离谱时长不合法", SkipMarkPolicy.validIntro(15000L, 600000L) && !SkipMarkPolicy.validIntro(0L, 600000L) && !SkipMarkPolicy.validIntro(598000L, 600000L) && !SkipMarkPolicy.validIntro(15000L, 0L));
+        check("片尾标记合法：在片头后至少10秒且离结尾至少5秒", SkipMarkPolicy.validOutro(540000L, 15000L, 600000L) && !SkipMarkPolicy.validOutro(20000L, 15000L, 600000L) && !SkipMarkPolicy.validOutro(597000L, 15000L, 600000L) && !SkipMarkPolicy.validOutro(0L, 15000L, 600000L));
+        check("片头只跳一次：进度在片头区间且未跳过才跳，已跳过/没标记/已过点都不跳", SkipMarkPolicy.shouldSkipIntro(3000L, 15000L, 600000L, false) && !SkipMarkPolicy.shouldSkipIntro(3000L, 15000L, 600000L, true) && !SkipMarkPolicy.shouldSkipIntro(3000L, 0L, 600000L, false) && !SkipMarkPolicy.shouldSkipIntro(16000L, 15000L, 600000L, false));
+        check("片尾：播到标记点及以后才跳，没标记不跳", SkipMarkPolicy.shouldSkipOutro(540000L, 540000L, 15000L, 600000L) && SkipMarkPolicy.shouldSkipOutro(560000L, 540000L, 15000L, 600000L) && !SkipMarkPolicy.shouldSkipOutro(539000L, 540000L, 15000L, 600000L) && !SkipMarkPolicy.shouldSkipOutro(560000L, 0L, 0L, 600000L));
+        check("手动设点合法性：片头≥1秒且离结尾>5秒；片尾须在片头后≥10秒且离结尾>5秒", SkipMarkPolicy.canMarkIntro(1000L, 600000L) && !SkipMarkPolicy.canMarkIntro(500L, 600000L) && !SkipMarkPolicy.canMarkIntro(598000L, 600000L) && SkipMarkPolicy.canMarkOutro(25000L, 15000L, 600000L) && !SkipMarkPolicy.canMarkOutro(20000L, 15000L, 600000L) && !SkipMarkPolicy.canMarkOutro(597000L, 15000L, 600000L));
+
         System.out.println("== 结果：通过 " + passed + "，失败 " + failed + " ==");
         if (failed > 0) System.exit(1);
     }

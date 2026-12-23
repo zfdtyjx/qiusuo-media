@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -181,6 +182,74 @@ fun MusicScreen(vm: AppViewModel) {
             fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
         )
+        // 倍速（对标本地音乐播放器的有声书/播客倍速）
+        LazyRow(
+            Modifier.padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            item {
+                Text("倍速", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp))
+            }
+            items(listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)) { s ->
+                FilterChip(
+                    selected = vm.speed == s,
+                    onClick = { vm.useSpeed(s) },
+                    label = { Text("${s}x", fontSize = 11.sp) }
+                )
+            }
+        }
+
+        // A-B 复读（音乐/视频通用）
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("A-B 复读", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(8.dp))
+            FilterChip(
+                selected = vm.abStage != 0,
+                onClick = { vm.cycleABRepeat() },
+                label = { Text(com.qiusuo.media.domain.ABRepeatPolicy.stageLabel(vm.abStage), fontSize = 11.sp) }
+            )
+            if (vm.abStage != 0) {
+                val a = fmtDuration(vm.abA)
+                val b = if (vm.abB > 0) fmtDuration(vm.abB) else "—"
+                Text("  $a ~ $b", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        // 睡眠定时：关 / 15 / 30 / 45 / 60 分钟 / 播完当前首（倒计时由 ticker 每秒刷新）
+        LazyRow(
+            Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            item {
+                Text("定时 ${vm.sleepLabel()}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 12.dp))
+            }
+            item {
+                FilterChip(
+                    selected = vm.sleepEndAt == 0L && !vm.sleepAtTrackEnd,
+                    onClick = { vm.setSleepMinutes(0) },
+                    label = { Text("关", fontSize = 11.sp) }
+                )
+            }
+            items(listOf(15, 30, 45, 60, 90)) { m ->
+                FilterChip(
+                    selected = vm.sleepPresetMin == m,
+                    onClick = { vm.setSleepMinutes(m) },
+                    label = { Text("${m}分", fontSize = 11.sp) }
+                )
+            }
+            item {
+                FilterChip(
+                    selected = vm.sleepAtTrackEnd,
+                    onClick = { vm.setSleepAtTrackEnd() },
+                    label = { Text("播完当前", fontSize = 11.sp) }
+                )
+            }
+        }
         Spacer(Modifier.height(14.dp))
     }
 }

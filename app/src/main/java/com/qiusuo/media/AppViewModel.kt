@@ -31,6 +31,8 @@ import com.qiusuo.media.data.OnlineTrack
 import com.qiusuo.media.data.PlayMode
 import com.qiusuo.media.data.Scanner
 import com.qiusuo.media.data.SortBy
+import com.qiusuo.media.domain.ABRepeatPolicy
+import com.qiusuo.media.domain.AspectRatioPolicy
 import com.qiusuo.media.domain.AudioEffectPolicy
 import com.qiusuo.media.domain.CacheDownloadPolicy
 import com.qiusuo.media.domain.MediaDeletePolicy
@@ -40,6 +42,8 @@ import com.qiusuo.media.domain.MediaDecodePolicy
 import com.qiusuo.media.domain.OnlineRecordPolicy
 import com.qiusuo.media.domain.OverlayReadyPolicy
 import com.qiusuo.media.domain.ResumePolicy
+import com.qiusuo.media.domain.SleepTimerPolicy
+import com.qiusuo.media.domain.SkipMarkPolicy
 import com.qiusuo.media.domain.UpdateGuard
 import com.qiusuo.media.domain.UpdatePolicy
 import com.qiusuo.media.domain.UpdateProgressPolicy
@@ -94,6 +98,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var queueItems by mutableStateOf<List<MediaItem>>(emptyList())
     var showVideo by mutableStateOf(false)
     var speed by mutableStateOf(1.0f)
+
+    // ---------- 成熟播放器常用增强：A-B 复读 / 画面比例 / 睡眠定时 ----------
+    /** A-B 复读阶段：0 关、1 已设 A 点、2 循环中（规则见 ABRepeatPolicy）。 */
+    var abStage by mutableStateOf(ABRepeatPolicy.STAGE_OFF)
+    var abA by mutableStateOf(0L)
+    var abB by mutableStateOf(0L)
+    /** 视频画面比例档位：0 适应、1 铺满、2 裁剪（规则见 AspectRatioPolicy）。 */
+    var aspectIdx by mutableStateOf(AspectRatioPolicy.FIT)
+    /** 睡眠定时：到点时间戳（毫秒，0=未设置）。 */
+    var sleepEndAt by mutableStateOf(0L)
+    /** 睡眠定时“播完当前首再停”：记住当前条目 id，换条即停；手动切歌会取消该标记。 */
+    var sleepAtTrackEnd by mutableStateOf(false)
+    private var sleepStopId = -1L
+    var sleepRemainSec by mutableStateOf(0L)
+    /** 当前选中的睡眠定时预设分钟数（0=没有分钟档位在跑）。 */
+    var sleepPresetMin by mutableStateOf(0)
+
+    // ---------- 智能跳过片头片尾：当前生效的标记点（0=未设，不自动跳） ----------
+    var introMarkMs by mutableStateOf(0L)
+    var outroMarkMs by mutableStateOf(0L)
+    private var lastSkipItem = -1L
 
     // ---------- 音乐播放页 / 音效 ----------
     /** 全屏音乐播放页（点底部播放条打开）。 */
@@ -204,6 +229,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val n = Scanner.scan(getApplication()) { msg -> scanMsg = msg }
                 scanMsg = ""
+                Prefs.lastScanAt = System.currentTimeMillis()
                 toast = "扫描完成，共 $n 个媒体文件"
                 refresh()
             } catch (e: Exception) {
@@ -383,6 +409,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { vlc?.stop() }
         }
         val item = list[index]
+        refreshSkipMarks(item)
         val startPos = ResumePolicy.resumePosition(item.sourceType, item.lastPositionMs, item.durationMs)
         val mediaItems = list.map { toMedia3(it) }
         c.setMediaItems(mediaItems, index, startPos)
@@ -399,6 +426,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun startVlc(list: List<MediaItem>, index: Int) {
         val item = list[index]
+        refreshSkipMarks(item)
         usingVlc = true
         vlcIndex = index
         runCatching { controller?.pause() }
@@ -443,6 +471,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 override fun onEnded() {
                     if (!usingVlc) return
                     isPlaying = false
+                    if (sleepAtTrackEnd) {
+                        sleepAtTrackEnd = false; sleepStopId = -1L; sleepEndAt = 0L; sleepRemainSec = 0L; sleepPresetMin = 0
+                        toast = "已播完当前内容，睡眠定时停止播放"
+                        return
+                    }
                     vlcAdvance(auto = true)
                 }
 
@@ -515,6 +548,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun next() {
+        // 手动切歌：取消“播完当前首再停”标记（用户主动换歌，不再自动停）
+        if (sleepAtTrackEnd) { sleepAtTrackEnd = false; sleepStopId = -1L }
         if (usingVlc) { vlcAdvance(auto = false); return }
         val c = controller ?: return
         if (c.hasNextMediaItem()) { c.seekToNextMediaItem(); return }
@@ -531,6 +566,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun previous() {
+        if (sleepAtTrackEnd) { sleepAtTrackEnd = false; sleepStopId = -1L }
         if (usingVlc) {
             if ((vlc?.positionMs() ?: 0L) > 3000L) {
                 vlc?.seekTo(0L)
@@ -568,6 +604,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun cyclePlayMode() {
         val all = PlayMode.values()
         usePlayMode(all[(playMode.ordinal + 1) % all.size])
+    }
+
+    /** 点底部迷你播放条/顶部小窗：视频回视频播放页，音乐开全屏音乐页；视频已播完则从当前条重播，避免点开是黑屏。 */
+    fun reopenCurrent() {
+        val isVideo = playingKind == 2 || queueItems.firstOrNull { it.id == playingId }?.kind == 2
+        if (!isVideo) { openNowPlaying(); return }
+        if (!usingVlc) {
+            val c = controller
+            if (c != null && c.playbackState == Player.STATE_ENDED && queueItems.isNotEmpty()) {
+                val idx = queueItems.indexOfFirst { it.id == playingId }.coerceAtLeast(0)
+                playFrom(queueItems, idx)
+            }
+        }
+        showVideo = true
     }
 
     fun openNowPlaying() {
@@ -609,13 +659,117 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (usingVlc) vlc?.setRate(v) else controller?.setPlaybackSpeed(v)
     }
 
+    private fun fmtMs(ms: Long): String =
+        String.format(java.util.Locale.US, "%02d:%02d", (ms / 60000L).coerceAtLeast(0), ((ms / 1000L) % 60).coerceAtLeast(0))
+
+    /** A-B 复读按钮：关 → 记 A 点 → 记 B 点并循环 → 关（对标 VLC / MX Player）。 */
+    fun cycleABRepeat() {
+        val next = ABRepeatPolicy.nextStage(abStage)
+        when (next) {
+            ABRepeatPolicy.STAGE_A_SET -> {
+                abA = position; abB = 0L; abStage = next
+                toast = "A 点已设在 ${fmtMs(abA)}，播到终点再点一次设 B 点"
+            }
+            ABRepeatPolicy.STAGE_ACTIVE -> {
+                if (!ABRepeatPolicy.isValidRange(abA, position)) {
+                    toast = "B 点要晚于 A 点至少 1 秒（A=${fmtMs(abA)}，当前=${fmtMs(position)}）"
+                    return
+                }
+                abB = position; abStage = next
+                toast = "A-B 复读：${fmtMs(abA)} ~ ${fmtMs(abB)}（再点取消）"
+            }
+            else -> {
+                abStage = ABRepeatPolicy.STAGE_OFF; abA = 0L; abB = 0L
+                toast = "已取消 A-B 复读"
+            }
+        }
+    }
+
+    /** 直接指定画面比例档位（横屏进入时默认切到「裁剪」铺满全屏用）。 */
+    fun setAspect(idx: Int) {
+        aspectIdx = idx.coerceIn(0, AspectRatioPolicy.COUNT - 1)
+    }
+
+    /** 画面比例切档：适应 → 铺满 → 裁剪 → 适应。 */
+    fun cycleAspect() {
+        aspectIdx = AspectRatioPolicy.next(aspectIdx)
+        if (usingVlc) toast = "画面比例 ${AspectRatioPolicy.label(aspectIdx)}（VLC 引擎按原比例显示，切 ExoPlayer 生效）"
+        else toast = "画面比例：${AspectRatioPolicy.label(aspectIdx)}"
+    }
+
+    /** 睡眠定时：min>0 到点暂停；min=0 关闭。 */
+    fun setSleepMinutes(min: Int) {
+        if (min <= 0) {
+            sleepEndAt = 0L; sleepAtTrackEnd = false; sleepStopId = -1L; sleepRemainSec = 0L; sleepPresetMin = 0
+            toast = "睡眠定时已关闭"
+        } else {
+            sleepEndAt = System.currentTimeMillis() + min * 60_000L
+            sleepAtTrackEnd = false; sleepStopId = -1L; sleepRemainSec = min * 60L; sleepPresetMin = min
+            toast = "睡眠定时：$min 分钟后暂停播放"
+        }
+    }
+
+    /** 睡眠定时：播完当前这一条就停（对标 One Player“播完当前首”）。 */
+    fun setSleepAtTrackEnd() {
+        if (playingId <= 0) { toast = "当前没有在播放的内容"; return }
+        sleepAtTrackEnd = true; sleepEndAt = 0L; sleepRemainSec = 0L; sleepPresetMin = 0; sleepStopId = playingId
+        toast = "睡眠定时：播完当前这${if (playingKind == 2) "个视频" else "首"}后暂停"
+    }
+
+    fun sleepLabel(): String = SleepTimerPolicy.label(sleepEndAt, System.currentTimeMillis(), sleepAtTrackEnd)
+
+    // ---------- 智能跳过片头片尾：取当前生效标记 / 记片头 / 记片尾 / 清除 ----------
+
+    /** 取当前条目的生效标记：本片标记优先，其次同文件夹剧集共用标记；没设过=0（不自动跳）。 */
+    private fun refreshSkipMarks(item: MediaItem?) {
+        lastSkipItem = -1L
+        if (item == null || item.kind != 2) { introMarkMs = 0L; outroMarkMs = 0L; return }
+        introMarkMs = SkipMarkPolicy.effectiveIntro(Prefs.itemIntro(item.id), Prefs.seriesIntro(item.folder))
+        outroMarkMs = SkipMarkPolicy.effectiveOutro(Prefs.itemOutro(item.id), Prefs.seriesOutro(item.folder))
+    }
+
+    /** 把当前进度记为片头结束点：本片记住，同时写入同文件夹剧集共用标记。 */
+    fun markIntroHere() {
+        val item = currentItem()
+        if (item == null || item.kind != 2) { toast = "只有视频能设片头片尾"; return }
+        if (!SkipMarkPolicy.canMarkIntro(position, duration)) {
+            toast = "当前位置不能设片头：至少播到 1 秒，且离结尾还要有 5 秒以上"; return
+        }
+        introMarkMs = position
+        if (outroMarkMs > 0 && !SkipMarkPolicy.validOutro(outroMarkMs, introMarkMs, duration)) outroMarkMs = 0L
+        Prefs.setItemIntro(item.id, position)
+        Prefs.setSeriesIntro(item.folder, position)
+        lastSkipItem = item.id   // 当前这一条刚手动定的位置，不再自动往前跳
+        toast = "已记住片头结束点 ${fmtMs(position)}（同文件夹剧集共用）"
+    }
+
+    /** 把当前进度记为片尾开始点：本片记住，同时写入同文件夹剧集共用标记。 */
+    fun markOutroHere() {
+        val item = currentItem()
+        if (item == null || item.kind != 2) { toast = "只有视频能设片头片尾"; return }
+        if (!SkipMarkPolicy.canMarkOutro(position, introMarkMs, duration)) {
+            toast = "当前位置不能设片尾：要在片头结束点之后至少 10 秒，且离结尾还要有 5 秒以上（片头=${if (introMarkMs > 0) fmtMs(introMarkMs) else "未设"}）"; return
+        }
+        outroMarkMs = position
+        Prefs.setItemOutro(item.id, position)
+        Prefs.setSeriesOutro(item.folder, position)
+        toast = "已记住片尾开始点 ${fmtMs(position)}，播到这里自动跳下一条"
+    }
+
+    /** 清除当前条目及同文件夹的片头片尾标记（恢复不自动跳）。 */
+    fun clearSkipMarksHere() {
+        val item = currentItem() ?: return
+        Prefs.clearSkipMarks(item.id, item.folder)
+        introMarkMs = 0L; outroMarkMs = 0L; lastSkipItem = -1L
+        toast = "已清除本片和同文件夹的片头片尾标记，不再自动跳过"
+    }
+
     fun currentItem(): MediaItem? = items.firstOrNull { it.id == playingId }
 
     fun closeVideo() { showVideo = false; }
 
     private fun startTicker() {
         viewModelScope.launch {
-            var lastSkipItem = -1L
             while (true) {
                 delay(400)
                 checkWebOverlayTimeout()
@@ -624,6 +778,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (Prefs.autoCheckUpdate && mono - lastAutoCheckAt >= AUTO_CHECK_INTERVAL_MS) {
                     lastAutoCheckAt = mono
                     checkUpdate(manual = false)
+                }
+                // A-B 复读（音乐/视频通用，两引擎通用）：播到 B 点跳回 A 点
+                if (ABRepeatPolicy.shouldLoop(abStage, position, abA, abB)) seekTo(abA)
+                // 睡眠定时：到点暂停
+                if (sleepEndAt > 0L) {
+                    val nowWall = System.currentTimeMillis()
+                    val rem = SleepTimerPolicy.remainSec(sleepEndAt, nowWall)
+                    if (sleepRemainSec != rem) sleepRemainSec = rem
+                    if (SleepTimerPolicy.shouldFire(sleepEndAt, nowWall)) {
+                        sleepEndAt = 0L; sleepRemainSec = 0L; sleepPresetMin = 0
+                        if (isPlaying) togglePlay()
+                        toast = "睡眠定时到，已暂停播放"
+                    }
+                }
+                // 睡眠定时“播完当前首”：ExoPlayer 自动切到下一条时暂停（手动切歌已在 next/previous 里清掉标记）
+                if (sleepAtTrackEnd && sleepStopId > 0 && playingId > 0 && playingId != sleepStopId) {
+                    sleepAtTrackEnd = false; sleepStopId = -1L; sleepPresetMin = 0
+                    if (usingVlc) runCatching { if (vlc?.isPlaying() == true) vlc?.toggle() } else controller?.pause()
+                    toast = "已播完当前内容，睡眠定时停止播放"
                 }
                 if (usingVlc) {
                     val v = vlc ?: continue
@@ -635,12 +808,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (playingNow) maybeSavePosition(position, duration)
                     // 片头片尾跳过（VLC 引擎路径，规则同 ExoPlayer）
                     if (Prefs.skipEnabled && playingNow && playingKind == 2 && duration > 0) {
-                        val intro = Prefs.introSkipSec * 1000L
-                        val outro = Prefs.outroSkipSec * 1000L
-                        if (intro > 0 && position < intro && lastSkipItem != playingId) {
-                            v.seekTo(intro)
+                        if (SkipMarkPolicy.shouldSkipIntro(position, introMarkMs, duration, lastSkipItem == playingId)) {
+                            v.seekTo(introMarkMs)
                             lastSkipItem = playingId
-                        } else if (outro > 0 && duration - position <= outro && duration > intro + outro) {
+                            toast = "已跳过片头到 ${fmtMs(introMarkMs)}"
+                        } else if (SkipMarkPolicy.shouldSkipOutro(position, outroMarkMs, introMarkMs, duration)) {
                             vlcAdvance(auto = true)
                             lastSkipItem = -1L
                         }
@@ -658,6 +830,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (it0 != null) {
                         playingTitle = it0.title
                         playingKind = it0.kind
+                        refreshSkipMarks(it0)
                     }
                     lastSkipItem = -1L
                     // ExoPlayer 自动切到下一首时，也要记播放次数/最近播放
@@ -666,13 +839,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (c.isPlaying) maybeSavePosition(position, duration)
                 // 片头片尾跳过（只对视频、只在播放中）
                 if (Prefs.skipEnabled && c.isPlaying && playingKind == 2 && duration > 0) {
-                    val intro = Prefs.introSkipSec * 1000L
-                    val outro = Prefs.outroSkipSec * 1000L
-                    if (intro > 0 && position < intro && lastSkipItem != id && c.currentPosition < intro) {
-                        c.seekTo(intro)
+                    val curPos = c.currentPosition
+                    if (SkipMarkPolicy.shouldSkipIntro(curPos, introMarkMs, duration, lastSkipItem == id)) {
+                        c.seekTo(introMarkMs)
                         lastSkipItem = id
-                    } else if (outro > 0 && duration - position <= outro && duration > intro + outro) {
+                        toast = "已跳过片头到 ${fmtMs(introMarkMs)}"
+                    } else if (SkipMarkPolicy.shouldSkipOutro(curPos, outroMarkMs, introMarkMs, duration)) {
+                        saveNow()
                         c.seekToNextMediaItem()
+                        lastSkipItem = -1L
                     }
                 }
             }

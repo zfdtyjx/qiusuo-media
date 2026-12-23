@@ -125,7 +125,7 @@ fun AppRoot(vm: AppViewModel) {
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             Column {
-                MiniPlayer(vm, onOpen = { if (vm.playingKind == 2) vm.showVideo = true else vm.openNowPlaying() })
+                MiniPlayer(vm, onOpen = { vm.reopenCurrent() })
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
                     tabs.forEachIndexed { i, label ->
                         NavigationBarItem(
@@ -205,7 +205,7 @@ fun AppRoot(vm: AppViewModel) {
         }
     }
 
-    if (vm.scanning) {
+    if (vm.scanning && !vm.showVideo) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(12.dp), modifier = Modifier.padding(top = 12.dp)) {
                 Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -658,18 +658,14 @@ private fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                         Text("启用自动跳过", fontSize = 13.sp, modifier = Modifier.weight(1f))
                         Switch(checked = Prefs.skipEnabled, onCheckedChange = { Prefs.skipEnabled = it; vm.notify("已" + if (it) "开启" else "关闭") })
                     }
-                    Text("片头跳过：${Prefs.introSkipSec} 秒", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Slider(
-                        value = Prefs.introSkipSec.toFloat(),
-                        onValueChange = { Prefs.introSkipSec = it.toInt() },
-                        valueRange = 0f..180f
+                    Text(
+                        "智能跳过：不再按固定 15 秒/最后 10 秒瞎切。在视频播放页播到片头结束处点「设片头」、播到片尾开始处点「设片尾」，本片记住并写入同文件夹剧集共用；没设过标记的视频不会自动跳。",
+                        fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp)
                     )
-                    Text("片尾跳过：${Prefs.outroSkipSec} 秒（剩余时间小于该值时自动跳下一条）", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Slider(
-                        value = Prefs.outroSkipSec.toFloat(),
-                        onValueChange = { Prefs.outroSkipSec = it.toInt() },
-                        valueRange = 0f..180f
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
+                        Text("已记住的片头片尾标记", fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { Prefs.clearAllSkipMarks(); vm.notify("已清除所有片头片尾标记") }) { Text("全部清除", fontSize = 12.sp) }
+                    }
                 }
             }
             item { GroupTitle("播放") }
@@ -735,7 +731,7 @@ private fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             item { GroupTitle("关于") }
             item {
                 Text(
-                    "求索影音 1.7.0 · 音视频一体播放器\n双引擎：Media3 ExoPlayer（硬解优先）+ VideoLAN libVLC 3.6.5（开源兜底：AVI/WMV/ASF/RM/RMVB/APE、图形字幕、ExoPlayer 解码失败自动切换）\n视频横屏播放：顶栏「横屏/竖屏」一键切换，锁定传感器横屏（正/反横屏都行），横屏自动隐藏状态栏导航栏，退出播放页恢复跟随系统\n音乐播放：全屏播放页（点底部播放条打开），顺序/列表循环/单曲循环/随机四种播放模式一键切换，音效五档：标准/人声增强/臻享/动感低音/全景环绕（系统均衡器+低音增强+虚拟环绕，VLC 引擎走自带均衡器）\n下载与删除：在线视频只支持在线播放不提供下载，只有开源音乐可下载到本地；离线缓存管理页显示完整存放地址并可逐条删除；本地库只显示本地文件与离线缓存，在线播放记录不再混进本地库；可删条目（音乐、离线缓存、在线记录）都支持左滑出现红色“删除”或点行尾垃圾桶，确认后删除，行内第二、三行显示存放地址/链接；点播放过的在线记录会先按 archive.org 重新解析最新直链，解析失败明确提示原因而不是黑屏\n播放记录与续播：自动记录播放次数、最近播放、播放进度，首页「继续播放」与最近播放排序实时生效；看过的本地/缓存条目下次点播从上次位置接着播（不足 15 秒或离结尾不足 10 秒从头播，在线流不续播）\n其他优化：分类维度补齐「来源」（本地文件/离线缓存/在线开源）；设置里的「只在 Wi-Fi 下缓存」「缓存上限」真正生效（超出按最久未用清理旧缓存）；在线页首次进入自动加载热门开源条目；「我的→收藏」可查看并播放收藏内容；在线条目解析真实时长\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json 多源取最高版；完整包断点续传 + 大小/SHA-256 校验；轻量更新 web.json：侧车 web.json.sha256 逐文件校验大小与 SHA-256、版本三条件（清单版本≥最新包 / 基线=当前内容版本 / 满足 minAppVersion）判定、只留上一版、appReady 握手 10 秒未就绪自动回滚到上一版、APK 升级后旧覆盖层自动作废；握手成功后片头片尾/默认播放模式/默认倍速/分类维度顺序/在线源地址真正生效；启动自查 + 每 6 小时定时自查。",
+                    "求索影音 1.8.0 · 音视频一体播放器\n双引擎：Media3 ExoPlayer（硬解优先）+ VideoLAN libVLC 3.6.5（开源兜底：AVI/WMV/ASF/RM/RMVB/APE、图形字幕、ExoPlayer 解码失败自动切换）\n视频横屏播放：顶栏「横屏/竖屏」一键切换，锁定传感器横屏（正/反横屏都行），横屏自动隐藏状态栏导航栏，退出播放页恢复跟随系统\n音乐播放：全屏播放页（点底部播放条打开），顺序/列表循环/单曲循环/随机四种播放模式一键切换，音效五档：标准/人声增强/臻享/动感低音/全景环绕（系统均衡器+低音增强+虚拟环绕，VLC 引擎走自带均衡器）\n下载与删除：在线视频只支持在线播放不提供下载，只有开源音乐可下载到本地；离线缓存管理页显示完整存放地址并可逐条删除；本地库只显示本地文件与离线缓存，在线播放记录不再混进本地库；可删条目（音乐、离线缓存、在线记录）都支持左滑出现红色“删除”或点行尾垃圾桶，确认后删除，行内第二、三行显示存放地址/链接；点播放过的在线记录会先按 archive.org 重新解析最新直链，解析失败明确提示原因而不是黑屏\n播放记录与续播：自动记录播放次数、最近播放、播放进度，首页「继续播放」与最近播放排序实时生效；看过的本地/缓存条目下次点播从上次位置接着播（不足 15 秒或离结尾不足 10 秒从头播，在线流不续播）\n其他优化：分类维度补齐「来源」（本地文件/离线缓存/在线开源）；设置里的「只在 Wi-Fi 下缓存」「缓存上限」真正生效（超出按最久未用清理旧缓存）；在线页首次进入自动加载热门开源条目；「我的→收藏」可查看并播放收藏内容；在线条目解析真实时长\n成熟播放器对标增强（1.8.0）：视频手势——左侧竖滑亮度、右侧竖滑音量、横滑快进快退（松手才跳）、双击播放暂停；横屏/竖屏播放中控制层（顶栏+进度条+按钮）3.5 秒无操作自动隐藏，点画面唤出；画面比例适应/铺满/裁剪三档；智能跳过片头片尾——不再按固定 15 秒/最后 10 秒瞎切，播放页点「设片头」「设片尾」记住本片并写入同文件夹剧集共用，没设过标记不自动跳，播到片头/片尾标记自动跳并提示；点底部迷你播放条/视频小窗可恢复视频播放（视频已播完则从当前条重播）；音乐/视频通用 A-B 复读（关→设A→设B循环）与睡眠定时（15/30/45/60/90 分钟倒计时、播完当前首再停）；音乐页加倍速 0.5x~2x；启动不再每次自动扫描（首次装好扫一遍，之后手动点「扫描本地」或「本地媒体」刷新），扫描提示不再盖在视频上\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json 多源取最高版；完整包断点续传 + 大小/SHA-256 校验；轻量更新 web.json：侧车 web.json.sha256 逐文件校验大小与 SHA-256、版本三条件（清单版本≥最新包 / 基线=当前内容版本 / 满足 minAppVersion）判定、只留上一版、appReady 握手 10 秒未就绪自动回滚到上一版、APK 升级后旧覆盖层自动作废；握手成功后片头片尾/默认播放模式/默认倍速/分类维度顺序/在线源地址真正生效；启动自查 + 每 6 小时定时自查。",
                     fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)
                 )
             }
