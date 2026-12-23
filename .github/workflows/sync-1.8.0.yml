@@ -1,0 +1,29 @@
+name: sync-1.8.0
+
+on:
+  push:
+    paths:
+      - ".release/source-zip-1.8.0.txt"
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 下载并校验 1.8.0 源码补丁后覆盖入库
+        run: |
+          set -euo pipefail
+          URL=$(tr -d '\r\n' < .release/source-zip-1.8.0.txt)
+          curl -L --retry 3 --fail --max-time 300 -o /tmp/src.zip "$URL"
+          echo "c6554e6d1c3aa9552f45a3dbe03eea3b0ecddb1bd2632e18583042f109f890e0  /tmp/src.zip" | sha256sum -c -
+          unzip -o /tmp/src.zip -d .
+          git config user.name "qiusuo-release-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -m "release: 1.8.0 源码（成熟播放器对标/手势/自动隐藏/智能跳片头片尾/横屏满屏/小窗恢复/首次扫描）"
+          git push origin HEAD:main
