@@ -1,0 +1,29 @@
+name: sync-1.8.4
+
+on:
+  push:
+    paths:
+      - ".release/source-zip-1.8.4.txt"
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 下载并校验 1.8.4 源码补丁后覆盖入库
+        run: |
+          set -euo pipefail
+          URL=$(tr -d '\r\n' < .release/source-zip-1.8.4.txt)
+          curl -L --retry 2 --retry-delay 3 --fail --max-time 300 -o /tmp/src.zip "$URL"
+          echo "f1efe0280fbe80060c05f746fd69bd7c455eda0889e8d1bdeb9acd133ab4cd05  /tmp/src.zip" | sha256sum -c -
+          unzip -o /tmp/src.zip -d .
+          git config user.name "qiusuo-release-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -m "release: 1.8.4 源码（全面自检修复）"
+          git push origin HEAD:main
