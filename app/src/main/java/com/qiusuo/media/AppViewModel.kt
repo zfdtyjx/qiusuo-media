@@ -159,6 +159,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var newVersion by mutableStateOf<Updater.UpdateInfo?>(null)
     var cacheBusy by mutableStateOf(false)
 
+    /**
+     * 「检查更新」的可见状态。以前只靠 2.6 秒 toast 报告结果，检查要等几十秒、
+     * 失败或"已是最新"都一闪而过，用户看到的就是"点了毫无反应"。
+     * 现在设置页/关于页常驻显示这个状态，点完立刻能看到进展和结论。
+     */
+    sealed class CheckState {
+        object Idle : CheckState()
+        object Checking : CheckState()
+        data class Latest(val version: String) : CheckState()
+        data class Stale(val version: String) : CheckState()
+        data class Failed(val reason: String) : CheckState()
+        data class Found(val version: String) : CheckState()
+    }
+
+    var checkState by mutableStateOf<CheckState>(CheckState.Idle)
+    var checkReport by mutableStateOf<Updater.CheckReport?>(null)
+    var diagOpen by mutableStateOf(false)
+
+    fun openDiag() { diagOpen = true }
+    fun closeDiag() { diagOpen = false }
+
     private val future: ListenableFuture<MediaController>
 
     private val listener = object : Player.Listener {
@@ -1317,23 +1338,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun checkUpdate(manual: Boolean) {
         if (!updateGuard.tryEnter(UpdateGuard.CHECKING)) {
-            if (manual) toast = updateGuard.busyLabel()
+            if (manual) {
+                toast = updateGuard.busyLabel() + "，请稍等"
+                if (checkState is CheckState.Idle) checkState = CheckState.Checking
+            }
             return
         }
-        if (manual) toast = "正在检查更新…"
+        checkState = CheckState.Checking
+        if (manual) toast = "正在检查更新（6 个源并行）…"
         viewModelScope.launch {
             try {
-                val info = Updater.checkLatest()
-                if (info == null) {
-                    if (manual) toast = "检查更新失败：四个源都拿不到 version.json（网络不通或被拦截，请换网络重试）"
-                    return@launch
-                }
                 val current = BuildConfig.VERSION_CODE
-                if (info.versionCode > current) {
+                val report = Updater.checkLatestReport(current)
+                checkReport = report
+                val info = report.best
+                checkState = when {
+                    info == null -> CheckState.Failed(report.summary)
+                    info.versionCode > current -> CheckState.Found(info.version)
+                    report.stale -> CheckState.Stale(info.version)
+                    else -> CheckState.Latest(info.version)
+                }
+                if (info != null && info.versionCode > current) {
                     newVersion = info
                 } else {
-                    if (manual) toast = "已是最新版本 ${BuildConfig.VERSION_NAME}"
+                    // 手动点却没新版：把六个源的真实结果摊开给用户看，不再只留一条一闪而过的 toast
+                    if (manual) diagOpen = true
+                    if (manual) toast = report.summary
                 }
+                if (info == null) return@launch
                 // 资源热更新（源配置/分类/默认参数）：只拉解释型 JSON，写入后标记 pending
                 val webVer = Updater.syncWebConfig(
                     getApplication(), Prefs.webContentVersion, Prefs.webContentVersionName,
@@ -1346,23 +1378,61 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     else toast = "已拉取资源热更新 v$webVer"
                 }
             } catch (e: Exception) {
-                if (manual) toast = "检查更新失败：${e.message}"
+                checkState = CheckState.Failed(e.message ?: e.javaClass.simpleName)
+                if (manual) {
+                    diagOpen = true
+                    toast = "检查更新失败：${e.message}"
+                }
             } finally {
                 updateGuard.exit(UpdateGuard.CHECKING)
             }
         }
     }
 
-    fun downloadUpdate() {
-        val info = newVersion ?: return
-        if (!updateGuard.tryEnter(UpdateGuard.DOWNLOADING)) {
-            toast = updateGuard.busyLabel()
+    /** 手机连不上 GitHub 系域名时的兜底：用系统浏览器打开发布页手动下载。 */
+    fun openReleasePage() {
+        runCatching {
+            val i = android.content.Intent(
+                android.content.Intent.ACTION_VIEW,
+                android.net.Uri.parse("https://github.com/zfdtyjx/qiusuo-media-releases/releases")
+            )
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            getApplication<Application>().startActivity(i)
+        }.onFailure { toast = "没有可用的浏览器，手动访问 github.com/zfdtyjx/qiusuo-media-releases" }
+    }
+
+    /** 设置页/关于页那一行的状态小字，UI 直接读这个字符串。 */
+    fun checkStateText(): String {
+        val auto = if (Prefs.autoCheckUpdate) "自动检查已开" else "自动检查已关"
+        return when (val s = checkState) {
+            is CheckState.Idle -> "当前 ${BuildConfig.VERSION_NAME} · $auto"
+            is CheckState.Checking -> "正在检查（6 个源并行，最多约 6 秒）…"
+            is CheckState.Latest -> "已是最新 ${s.version} · 点此再查"
+            is CheckState.Stale -> "源只返回 ${s.version}（比本机旧）· 点此看详情"
+            is CheckState.Failed -> "检查失败 · 点此看每个源的原因"
+            is CheckState.Found -> "发现新版本 ${s.version} · 点此安装"
+        }
+    }
+
+    /**
+     * 下载并安装更新。
+     * 必须由调用方显式传 info：旧代码是 UpdateDialog 先 clearNewVersion() 再调 downloadUpdate()，
+     * 而 downloadUpdate() 取 newVersion 时已经是 null，直接 return —— 于是点了「下载并安装」
+     * 既不弹进度、也不发请求，用户看到的就是"整个更新毫无反应"。
+     */
+    fun downloadUpdate(info: Updater.UpdateInfo? = newVersion) {
+        val target = info ?: run {
+            toast = "没有可下载的版本信息，请重新点「检查更新」"
             return
         }
-        progress = ProgressUi(title = "下载新版本 ${info.version}", line = "正在连接…")
+        if (!updateGuard.tryEnter(UpdateGuard.DOWNLOADING)) {
+            toast = updateGuard.busyLabel() + "，请稍等"
+            return
+        }
+        progress = ProgressUi(title = "下载新版本 ${target.version}", line = "正在连接…")
         viewModelScope.launch {
             try {
-                val apk = Updater.download(getApplication(), info) { p, line ->
+                val apk = Updater.download(getApplication(), target) { p, line ->
                     progress = progress?.copy(permille = p, line = line)
                 }
                 progress = progress?.copy(permille = 1000, done = true, line = "校验通过，准备安装")

@@ -9,6 +9,10 @@ class QiusuoApp : Application() {
         super.onCreate()
         instance = this
         Prefs.init(this)
+        // 每次启动清掉上次留下的历史安装包（cacheDir/update 下每版一个 60~70MB，装完不删会一路累积）
+        Thread {
+            runCatching { com.qiusuo.media.update.Updater.cleanOldPackages(this) }
+        }.apply { isDaemon = true }.start()
     }
 
     companion object {

@@ -10,6 +10,8 @@ import com.qiusuo.media.domain.HttpResumable
 import com.qiusuo.media.domain.UpdatePolicy
 import com.qiusuo.media.domain.WebOverlayPolicy
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -26,16 +28,31 @@ object Updater {
 
     private const val OWNER_REPO = "zfdtyjx/qiusuo-media-releases"
     const val VERSION_URL = "https://raw.githubusercontent.com/$OWNER_REPO/main/version.json"
-    const val MIRROR_URL = "https://cdn.jsdelivr.net/gh/$OWNER_REPO@main/version.json"
-    /** 备用镜像：jsDelivr 不同 CDN 节点；主源被墙/超时时多试几个。 */
-    const val MIRROR2_URL = "https://fastly.jsdelivr.net/gh/$OWNER_REPO@main/version.json"
-    const val MIRROR3_URL = "https://gcore.jsdelivr.net/gh/$OWNER_REPO@main/version.json"
     const val WEB_URL = "https://raw.githubusercontent.com/$OWNER_REPO/main/web.json"
     /** 轻量清单的逐文件校验侧车：{"sha256":"64位hex","size":字节数}（框架第 11 条）。 */
     const val WEB_SHA_URL = "https://raw.githubusercontent.com/$OWNER_REPO/main/web.json.sha256"
-    /** 镜像源：raw 有 CDN 缓存延迟时，正文与侧车一起走 jsDelivr 再校验一遍。 */
-    const val WEB_MIRROR_URL = "https://cdn.jsdelivr.net/gh/$OWNER_REPO@main/web.json"
-    const val WEB_SHA_MIRROR_URL = "https://cdn.jsdelivr.net/gh/$OWNER_REPO@main/web.json.sha256"
+    /**
+     * 镜像源：raw 有 CDN 缓存延迟时，正文与侧车一起走 jsDelivr 再校验一遍。
+     * 注意不能带 @main——带 @main 会命中 jsDelivr 分支级长缓存，实测返回过 1.1.0/1.6.0 的陈旧清单。
+     */
+    const val WEB_MIRROR_URL = "https://cdn.jsdelivr.net/gh/$OWNER_REPO/web.json"
+    const val WEB_SHA_MIRROR_URL = "https://cdn.jsdelivr.net/gh/$OWNER_REPO/web.json.sha256"
+
+    data class VersionSource(val name: String, val url: String)
+
+    /**
+     * 版本清单源：六个并行，全部实测能返回最新清单。
+     * jsDelivr 一律用不带 @main 的路径（实测带 @main 返回 1.1.0/1.6.0 陈旧内容，
+     * 会让「发现 1.8.4」被误判成「已是最新」，表现为点了检查更新毫无反应）。
+     */
+    val VERSION_SOURCES = listOf(
+        VersionSource("GitHub raw", VERSION_URL),
+        VersionSource("jsDelivr cdn", "https://cdn.jsdelivr.net/gh/$OWNER_REPO/version.json"),
+        VersionSource("jsDelivr fastly", "https://fastly.jsdelivr.net/gh/$OWNER_REPO/version.json"),
+        VersionSource("jsDelivr gcore", "https://gcore.jsdelivr.net/gh/$OWNER_REPO/version.json"),
+        VersionSource("gh-proxy", "https://gh-proxy.com/https://raw.githubusercontent.com/$OWNER_REPO/main/version.json"),
+        VersionSource("ghproxy.net", "https://ghproxy.net/https://raw.githubusercontent.com/$OWNER_REPO/main/version.json")
+    )
 
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -46,6 +63,7 @@ object Updater {
     private val metaHttp = OkHttpClient.Builder()
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
+        .callTimeout(8, TimeUnit.SECONDS)
         .build()
 
     data class UpdateInfo(
@@ -83,17 +101,60 @@ object Updater {
         null
     }
 
-    /** 多源并行取最高版本，单源失败不影响；都没有返回 null。 */
-    suspend fun checkLatest(): UpdateInfo? = withContext(Dispatchers.IO) {
-        val results = mutableListOf<UpdateInfo>()
-        for (u in listOf(VERSION_URL, MIRROR_URL, MIRROR2_URL, MIRROR3_URL)) {
-            try {
-                parseInfo(fetchText(u))?.let { results.add(it) }
-            } catch (_: Exception) {
-            }
-        }
-        results.maxByOrNull { it.versionCode }
+    /** 单个源的检查结果：让「检查更新」能把每个源的真实结果摊开给用户看。 */
+    data class SourceOutcome(
+        val name: String,
+        val url: String,
+        val ok: Boolean,
+        val info: UpdateInfo? = null,
+        val costMs: Long = 0,
+        val error: String = ""
+    ) {
+        val version: String get() = info?.version ?: ""
+        val versionCode: Int get() = info?.versionCode ?: 0
     }
+
+    /** 一次检查的完整报告：best 为空 = 全都失败；stale = 都通了但返回的比本机旧（镜像缓存没刷新）。 */
+    data class CheckReport(
+        val outcomes: List<SourceOutcome>,
+        val best: UpdateInfo?,
+        val currentCode: Int
+    ) {
+        val okCount: Int get() = outcomes.count { it.ok }
+        val stale: Boolean get() = best != null && best.versionCode < currentCode
+        val summary: String
+            get() = when {
+                best == null -> "6 个源都没拿到版本清单（手机网络到 GitHub 系域名不通或被拦截）"
+                stale -> "所有源都返回比本机更旧的版本 ${best.version}（镜像缓存未刷新，稍后重试）"
+                best.versionCode > currentCode -> "发现新版本 ${best.version}"
+                else -> "已是最新版本 ${best.version}"
+            }
+    }
+
+    /**
+     * 多源「并行」取最高版本。
+     * 旧实现是 for 循环串行，四源各 4s 连接 + 6s 读取，最坏要 40 秒才有结果，
+     * 用户点一下后只看到 2.6 秒的 toast，剩下几十秒界面毫无变化，感知就是「点了没反应」。
+     * 现在六源并行，最坏约 6 秒出结果，并且把每个源的成败/版本/耗时都带回来。
+     */
+    suspend fun checkLatestReport(currentCode: Int): CheckReport = withContext(Dispatchers.IO) {
+        val outcomes = VERSION_SOURCES.map { src ->
+            async {
+                val t0 = System.currentTimeMillis()
+                try {
+                    val info = parseInfo(fetchText(src.url))
+                    val cost = System.currentTimeMillis() - t0
+                    if (info == null) SourceOutcome(src.name, src.url, false, null, cost, "返回内容解析失败")
+                    else SourceOutcome(src.name, src.url, true, info, cost, "")
+                } catch (e: Exception) {
+                    SourceOutcome(src.name, src.url, false, null, System.currentTimeMillis() - t0, e.message ?: e.javaClass.simpleName)
+                }
+            }
+        }.awaitAll()
+        CheckReport(outcomes, outcomes.mapNotNull { it.info }.maxByOrNull { it.versionCode }, currentCode)
+    }
+
+    suspend fun checkLatest(currentCode: Int = 0): UpdateInfo? = checkLatestReport(currentCode).best
 
     /**
      * 资源热更新（框架第 3/10/11 条）：
@@ -225,13 +286,15 @@ object Updater {
         onProgress: (permille: Int, line: String) -> Unit
     ): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "update").apply { mkdirs() }
+        // 下新版前先把别的版本的残留包清掉，别让 1.8.4 的 68MB 陪 1.8.5 一起躺着
+        dir.listFiles()?.forEach { f -> if (f.isFile && !f.name.contains(info.version)) f.delete() }
         val part = File(dir, "qiusuo-${info.version}.apk.part")
         val target = File(dir, "qiusuo-${info.version}.apk")
         if (target.exists() && target.length() == info.size) return@withContext target
 
         val started = System.currentTimeMillis()
         var lastEmit = 0L
-        HttpResumable.fetch(info.apkUrl, part, info.size, "QiusuoMedia/1.0", object : HttpResumable.Cb {
+        val cb = object : HttpResumable.Cb {
             override fun cancelled(): Boolean = false
             override fun progress(got: Long, total: Long, resumedFrom: Long) {
                 val now = System.currentTimeMillis()
@@ -241,7 +304,30 @@ object Updater {
                 val speed = com.qiusuo.media.domain.UpdateProgressPolicy.speed(got - resumedFrom, now - started)
                 onProgress(p, com.qiusuo.media.domain.UpdateProgressPolicy.stageLine("正在下载", got, total, speed))
             }
-        })
+        }
+        // 完整包同样走多源：GitHub raw 在手机上经常连不通，失败自动换 gh-proxy / ghproxy.net 续传
+        val candidates = listOf(
+            info.apkUrl,
+            "https://gh-proxy.com/" + info.apkUrl,
+            "https://ghproxy.net/" + info.apkUrl
+        ).distinct()
+        var lastErr: Exception? = null
+        var fetched = false
+        for ((idx, url) in candidates.withIndex()) {
+            try {
+                onProgress(0, "正在连接下载源 ${idx + 1}/${candidates.size}…")
+                HttpResumable.fetch(url, part, info.size, "QiusuoMedia/1.0", cb)
+                fetched = true
+                break
+            } catch (e: Exception) {
+                lastErr = e
+                onProgress(0, "下载源 ${idx + 1} 失败（${e.message ?: "网络错误"}），换源重试…")
+            }
+        }
+        if (!fetched) {
+            part.delete()
+            throw java.io.IOException(lastErr?.message ?: "所有下载源都失败")
+        }
 
         val actualSize = part.length()
         onProgress(1000, "正在校验安装包…")
@@ -271,6 +357,29 @@ object Updater {
             }
         }
         return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** 安装包存放目录：cacheDir/update，每版一个 60~70MB 的 apk，装完必须清，否则一路累积。 */
+    fun packageDir(context: Context): File = File(context.cacheDir, "update")
+
+    /**
+     * 清理历史安装包（含没下完的 .part）。
+     * 原实现每版留一个 qiusuo-<版本>.apk 在私有缓存里永不删除，装过几个版本就白占几百 MB。
+     * 现在启动就清空这个目录——它只放待安装包，清掉不影响功能，下次要更新会重新下。
+     * 只动 App 自己的缓存目录，不碰系统 Download 里用户手动下载的文件（系统权限也不允许）。
+     * 返回释放的字节数。
+     */
+    fun cleanOldPackages(context: Context): Long {
+        val dir = packageDir(context)
+        if (!dir.exists()) return 0L
+        var freed = 0L
+        dir.listFiles()?.forEach { f ->
+            if (f.isFile) {
+                val len = f.length()
+                if (f.delete()) freed += len
+            }
+        }
+        return freed
     }
 
     fun install(context: Context, apk: File) {
