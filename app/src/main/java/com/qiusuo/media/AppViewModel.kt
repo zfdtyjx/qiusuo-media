@@ -451,6 +451,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val item = list[index]
         refreshSkipMarks(item)
         usingVlc = true
+        videoAspect = 0f
         vlcIndex = index
         runCatching { controller?.pause() }
         runCatching { controller?.clearMediaItems() }
@@ -584,7 +585,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (sleepAtTrackEnd) { sleepAtTrackEnd = false; sleepStopId = -1L }
         if (usingVlc) { vlcAdvance(auto = false); return }
         val c = controller ?: return
-        if (c.hasNextMediaItem()) { c.seekToNextMediaItem(); return }
+        val count = c.mediaItemCount
+        if (count <= 0) return
+        val idx = c.currentMediaItemIndex.coerceIn(0, count - 1)
+        // 手动点「下一个」必须真的换下一首：单曲循环下 seekToNextMediaItem() 会按循环模式留在当前首，不能依赖它
+        if (idx + 1 < count) { c.seekTo(idx + 1, 0L); return }
         if (playMode == PlayMode.ORDER) {
             // 顺序播放到最后一个：停住并把进度放到末尾
             saveNow()
@@ -592,8 +597,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val d = c.duration
             if (d > 0) { c.seekTo(d); position = d }
             toast = "已是最后一条"
-        } else if (c.mediaItemCount > 0) {
-            c.seekToDefaultPosition(0)
+        } else {
+            c.seekTo(0, 0L)
         }
     }
 
@@ -609,7 +614,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             playFrom(q, (vlcIndex - 1 + q.size) % q.size)
             return
         }
-        controller?.seekToPreviousMediaItem()
+        val c = controller ?: return
+        val count = c.mediaItemCount
+        if (count <= 0) return
+        // 播了 3 秒以上先回本首开头；否则真的切上一首（单曲循环下也不被循环模式卡住）
+        if (c.currentPosition > 3000L) { c.seekTo(0L); return }
+        val idx = c.currentMediaItemIndex.coerceIn(0, count - 1)
+        val prev = if (idx > 0) idx - 1 else if (playMode == PlayMode.ORDER) 0 else count - 1
+        c.seekTo(prev, 0L)
     }
 
     fun seekTo(ms: Long) {
