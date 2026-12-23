@@ -37,6 +37,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        super.onStop()
+        // 用户切到其他软件或回桌面：正在播放的视频立即暂停，不允许在别的软件里继续出声（音乐除外，可后台播）。
+        // 转屏重建（isChangingConfigurations）不算切走，不能误暂停。
+        if (!isChangingConfigurations) runCatching { vm.pauseVideoOnBackground() }
+    }
+
     private fun hasMediaPermission(): Boolean {
         val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
             arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)

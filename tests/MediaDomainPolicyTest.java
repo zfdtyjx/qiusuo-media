@@ -298,6 +298,14 @@ public class MediaDomainPolicyTest {
         check("纵向调节：上滑增大、下滑减小、钳在 0..1；百分比文案", Math.abs(VideoGesturePolicy.adjustLevel(0.5f, -250f, 1000f) - 0.75f) < 1e-4f && Math.abs(VideoGesturePolicy.adjustLevel(0.5f, 250f, 1000f) - 0.25f) < 1e-4f && VideoGesturePolicy.adjustLevel(0.9f, -9999f, 1000f) == 1f && VideoGesturePolicy.adjustLevel(0.1f, 9999f, 1000f) == 0f && "75%".equals(VideoGesturePolicy.levelPercent(0.75f)));
 
         System.out.println("== AspectRatioPolicy: 画面比例 ==");
+        check("默认比例：竖屏一律适应；横屏 16:9/4:3 铺满不裁字幕；横屏竖视频(9:16)/方形/未知尺寸保持适应",
+                AspectRatioPolicy.defaultMode(false, 1.78f) == AspectRatioPolicy.FIT
+                        && AspectRatioPolicy.defaultMode(false, 0.5625f) == AspectRatioPolicy.FIT
+                        && AspectRatioPolicy.defaultMode(true, 1.78f) == AspectRatioPolicy.FILL
+                        && AspectRatioPolicy.defaultMode(true, 1.333f) == AspectRatioPolicy.FILL
+                        && AspectRatioPolicy.defaultMode(true, 0.5625f) == AspectRatioPolicy.FIT
+                        && AspectRatioPolicy.defaultMode(true, 1.0f) == AspectRatioPolicy.FIT
+                        && AspectRatioPolicy.defaultMode(true, 0f) == AspectRatioPolicy.FIT);
         check("比例循环：适应→铺满→裁剪→适应，文案对应", AspectRatioPolicy.next(0) == 1 && AspectRatioPolicy.next(1) == 2 && AspectRatioPolicy.next(2) == 0 && "适应".equals(AspectRatioPolicy.label(0)) && "铺满".equals(AspectRatioPolicy.label(1)) && "裁剪".equals(AspectRatioPolicy.label(2)));
 
         System.out.println("== SkipMarkPolicy: 智能跳过片头片尾 ==");

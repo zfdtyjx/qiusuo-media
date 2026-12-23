@@ -21,6 +21,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -106,6 +107,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var abB by mutableStateOf(0L)
     /** 视频画面比例档位：0 适应、1 铺满、2 裁剪（规则见 AspectRatioPolicy）。 */
     var aspectIdx by mutableStateOf(AspectRatioPolicy.FIT)
+    /** 当前视频真实画面宽高比（width/height，含像素比）；0 表示还没拿到。用来决定横屏默认裁剪还是适应。 */
+    var videoAspect by mutableStateOf(0f)
     /** 睡眠定时：到点时间戳（毫秒，0=未设置）。 */
     var sleepEndAt by mutableStateOf(0L)
     /** 睡眠定时“播完当前首再停”：记住当前条目 id，换条即停；手动切歌会取消该标记。 */
@@ -168,6 +171,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // ExoPlayer 开始出声后音频会话号才>0，这里补挂一次音效
             val sid = PlaybackService.exoAudioSessionId()
             if (sid > 0 && sid != fxSession) applyAudioEffect()
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            val w = videoSize.width * videoSize.pixelWidthHeightRatio
+            val h = videoSize.height.toFloat()
+            if (w > 0f && h > 0f) videoAspect = w / h
         }
 
         /** ExoPlayer 运行时解码失败 → 按 MediaDecodePolicy.fallback 自动切 VLC 开源引擎续播。 */
@@ -535,6 +544,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (list.isEmpty()) { toast = "当前分类没有内容"; return }
         playFrom(list, 0)
         if (list[0].kind == 2) showVideo = true
+    }
+
+    /** 切到其他软件/回桌面：视频正在播就暂停并保存进度（音乐不在此列，仍可后台继续播放）。 */
+    fun pauseVideoOnBackground() {
+        if (playingKind != 2) return
+        val playing = if (usingVlc) vlc?.isPlaying() == true else controller?.isPlaying == true
+        if (!playing) return
+        saveNow()
+        if (usingVlc) runCatching { vlc?.toggle() } else controller?.pause()
     }
 
     fun togglePlay() {
