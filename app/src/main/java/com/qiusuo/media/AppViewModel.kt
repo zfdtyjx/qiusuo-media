@@ -1052,11 +1052,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (manual) toast = updateGuard.busyLabel()
             return
         }
+        if (manual) toast = "正在检查更新…"
         viewModelScope.launch {
             try {
                 val info = Updater.checkLatest()
                 if (info == null) {
-                    if (manual) toast = "检查更新失败：拿不到版本清单（网络或仓库不可达）"
+                    if (manual) toast = "检查更新失败：四个源都拿不到 version.json（网络不通或被拦截，请换网络重试）"
                     return@launch
                 }
                 val current = BuildConfig.VERSION_CODE

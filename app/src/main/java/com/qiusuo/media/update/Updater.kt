@@ -27,6 +27,9 @@ object Updater {
     private const val OWNER_REPO = "zfdtyjx/qiusuo-media-releases"
     const val VERSION_URL = "https://raw.githubusercontent.com/$OWNER_REPO/main/version.json"
     const val MIRROR_URL = "https://cdn.jsdelivr.net/gh/$OWNER_REPO@main/version.json"
+    /** 备用镜像：jsDelivr 不同 CDN 节点；主源被墙/超时时多试几个。 */
+    const val MIRROR2_URL = "https://fastly.jsdelivr.net/gh/$OWNER_REPO@main/version.json"
+    const val MIRROR3_URL = "https://gcore.jsdelivr.net/gh/$OWNER_REPO@main/version.json"
     const val WEB_URL = "https://raw.githubusercontent.com/$OWNER_REPO/main/web.json"
     /** 轻量清单的逐文件校验侧车：{"sha256":"64位hex","size":字节数}（框架第 11 条）。 */
     const val WEB_SHA_URL = "https://raw.githubusercontent.com/$OWNER_REPO/main/web.json.sha256"
@@ -37,6 +40,12 @@ object Updater {
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    /** 清单/轻量配置等小文本请求：短超时快速失败，避免源被拦截时按钮长时间"没反应"。 */
+    private val metaHttp = OkHttpClient.Builder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .build()
 
     data class UpdateInfo(
@@ -51,7 +60,7 @@ object Updater {
 
     private fun fetchText(url: String): String {
         val req = Request.Builder().url(url).header("User-Agent", "QiusuoMedia/1.0").build()
-        http.newCall(req).execute().use { resp ->
+        metaHttp.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) throw java.io.IOException("HTTP ${resp.code}")
             return resp.body?.string() ?: ""
         }
@@ -77,7 +86,7 @@ object Updater {
     /** 多源并行取最高版本，单源失败不影响；都没有返回 null。 */
     suspend fun checkLatest(): UpdateInfo? = withContext(Dispatchers.IO) {
         val results = mutableListOf<UpdateInfo>()
-        for (u in listOf(VERSION_URL, MIRROR_URL)) {
+        for (u in listOf(VERSION_URL, MIRROR_URL, MIRROR2_URL, MIRROR3_URL)) {
             try {
                 parseInfo(fetchText(u))?.let { results.add(it) }
             } catch (_: Exception) {
