@@ -167,7 +167,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             isPlaying = player.isPlaying
             duration = if (player.duration > 0) player.duration else 0L
             val md = player.currentMediaItem
-            playingId = md?.mediaId?.toLongOrNull() ?: -1L
+            val newId = md?.mediaId?.toLongOrNull() ?: -1L
+            // ExoPlayer 自动连播切到下一首时这里会先收到 id 变化：必须同步换标题/类型，
+            // 否则 ticker 看到 id==playingId 就跳过，底部播放条与播放页一直停在第一首的歌名
+            if (newId > 0 && newId != playingId) {
+                playingId = newId
+                val it0 = items.firstOrNull { it.id == newId } ?: queueItems.firstOrNull { it.id == newId }
+                if (it0 != null) {
+                    playingTitle = it0.title
+                    playingKind = it0.kind
+                    refreshSkipMarks(it0)
+                }
+                lastSkipItem = -1L
+            } else {
+                playingId = newId
+            }
             // ExoPlayer 开始出声后音频会话号才>0，这里补挂一次音效
             val sid = PlaybackService.exoAudioSessionId()
             if (sid > 0 && sid != fxSession) applyAudioEffect()

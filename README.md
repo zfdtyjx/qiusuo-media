@@ -5,7 +5,7 @@ UI 参照华为/荣耀音乐的「白底 + 红色主色 + 分组卡片 + 底部�
 
 - 包名：`com.qiusuo.media`
 - 技术栈：Kotlin · Jetpack Compose Material3 · AndroidX Media3（ExoPlayer + MediaSessionService）· VideoLAN libVLC 3.6.5（开源兜底引擎）· OkHttp · Coil
-- 版本：1.8.2（versionCode 12）
+- 版本：1.8.3（versionCode 13）
 - minSdk 24 / targetSdk 35 / compileSdk 35
 
 ## 功能
