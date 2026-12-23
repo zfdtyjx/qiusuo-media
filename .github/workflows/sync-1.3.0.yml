@@ -1,0 +1,29 @@
+name: sync-1.3.0-source
+
+on:
+  push:
+    paths:
+      - ".release/source-zip-1.3.0.txt"
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 下载并校验 1.3.0 源码包后提交
+        run: |
+          set -euo pipefail
+          URL=$(tr -d '\r\n' < .release/source-zip-1.3.0.txt)
+          curl -L --retry 3 --fail --max-time 300 -o /tmp/src.zip "$URL"
+          echo "15990abf2524c595e891b22fbdf36d0d7c0a5ad95ce483c1d9882000fc762232  /tmp/src.zip" | sha256sum -c -
+          unzip -o /tmp/src.zip -d .
+          git config user.name "qiusuo-release-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -m "feat(1.3.0): 全屏音乐播放页（顺序/列表循环/单曲循环/随机）+ 五档音效（标准/人声增强/臻享/动感低音/全景环绕）"
+          git push origin HEAD:main
