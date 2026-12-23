@@ -32,6 +32,7 @@ object Prefs {
     const val KEY_WEB_VERSION = "web_content_version"
     const val KEY_WEB_PENDING = "web_overlay_pending"
     const val KEY_WEB_ROLLBACKS = "web_overlay_rollbacks"
+    const val KEY_AUDIO_EFFECT = "audio_effect_preset"
 
     fun init(context: Context) {
         sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -52,6 +53,11 @@ object Prefs {
     var defaultPlayMode: String
         get() = sp.getString(KEY_PLAY_MODE, "LOOP_ALL") ?: "LOOP_ALL"
         set(v) = sp.edit().putString(KEY_PLAY_MODE, v).apply()
+
+    /** 音效预设 id（standard/vocal/zunxiang/bass/immersive），默认标准。 */
+    var audioEffect: String
+        get() = sp.getString(KEY_AUDIO_EFFECT, "standard") ?: "standard"
+        set(v) = sp.edit().putString(KEY_AUDIO_EFFECT, v).apply()
 
     var wifiOnlyCache: Boolean
         get() = sp.getBoolean(KEY_WIFI_ONLY, true)

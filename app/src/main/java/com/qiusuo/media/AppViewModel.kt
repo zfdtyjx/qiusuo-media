@@ -25,6 +25,7 @@ import com.qiusuo.media.data.OnlineTrack
 import com.qiusuo.media.data.PlayMode
 import com.qiusuo.media.data.Scanner
 import com.qiusuo.media.data.SortBy
+import com.qiusuo.media.domain.AudioEffectPolicy
 import com.qiusuo.media.domain.HttpResumable
 import com.qiusuo.media.domain.MediaClassifyPolicy
 import com.qiusuo.media.domain.MediaDecodePolicy
@@ -83,6 +84,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var showVideo by mutableStateOf(false)
     var speed by mutableStateOf(1.0f)
 
+    // ---------- 音乐播放页 / 音效 ----------
+    /** 全屏音乐播放页（点底部播放条打开）。 */
+    var nowPlayingOpen by mutableStateOf(false)
+    /** 当前音效预设：standard / vocal / zunxiang / bass / immersive。 */
+    var audioEffect by mutableStateOf(AudioEffectPolicy.normalizeId(Prefs.audioEffect))
+    private var fxSession = -1
+
     // ---------- 双引擎状态 ----------
     /** 当前这条是不是 VLC 开源兜底引擎在放（false = Media3 ExoPlayer）。 */
     var usingVlc by mutableStateOf(false)
@@ -110,6 +118,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             duration = if (player.duration > 0) player.duration else 0L
             val md = player.currentMediaItem
             playingId = md?.mediaId?.toLongOrNull() ?: -1L
+            // ExoPlayer 开始出声后音频会话号才>0，这里补挂一次音效
+            val sid = PlaybackService.exoAudioSessionId()
+            if (sid > 0 && sid != fxSession) applyAudioEffect()
         }
 
         /** ExoPlayer 运行时解码失败 → 按 MediaDecodePolicy.fallback 自动切 VLC 开源引擎续播。 */
@@ -291,6 +302,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         applyPlayMode(playMode)
         c.prepare()
         c.play()
+        applyAudioEffect()
         playingId = item.id
         playingTitle = item.title
         playingKind = item.kind
@@ -310,6 +322,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         duration = if (item.durationMs > 0) item.durationMs else 0L
         try {
             val e = ensureVlc()
+            e.setAudioEffect(audioEffect)
             e.play(item.path, item.subtitlePath)
             e.setRate(speed)
         } catch (t: Throwable) {
@@ -435,6 +448,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             PlayMode.LOOP_ONE -> { c.repeatMode = Player.REPEAT_MODE_ONE; c.shuffleModeEnabled = false }
             PlayMode.SHUFFLE -> { c.repeatMode = Player.REPEAT_MODE_ALL; c.shuffleModeEnabled = true }
         }
+    }
+
+    /** 音乐播放页“播放模式”按钮：顺序 → 列表循环 → 单曲循环 → 随机 → 回到顺序。 */
+    fun cyclePlayMode() {
+        val all = PlayMode.values()
+        usePlayMode(all[(playMode.ordinal + 1) % all.size])
+    }
+
+    fun openNowPlaying() {
+        if (playingId > 0) nowPlayingOpen = true
+    }
+
+    fun closeNowPlaying() { nowPlayingOpen = false }
+
+    /** 切换音效预设：写偏好 + 立刻作用到当前引擎（ExoPlayer 用系统 audiofx，VLC 用自带均衡器）。 */
+    fun useAudioEffect(id: String) {
+        val norm = AudioEffectPolicy.normalizeId(id)
+        audioEffect = norm
+        Prefs.audioEffect = norm
+        val ok = applyAudioEffect()
+        toast = when {
+            !AudioEffectPolicy.isEnabled(norm) -> "音效：标准（原声）"
+            ok -> "音效：${AudioEffectPolicy.label(norm)}"
+            else -> "当前播放引擎或本机不支持该音效，已保持原声"
+        }
+    }
+
+    /** 把当前预设应用到正在使用的引擎；返回是否至少启用了一项实际音效（标准预设返回 true）。 */
+    private fun applyAudioEffect(): Boolean {
+        val id = AudioEffectPolicy.normalizeId(audioEffect)
+        if (usingVlc) {
+            vlc?.setAudioEffect(id)
+            return true
+        }
+        if (controller == null) return !AudioEffectPolicy.isEnabled(id)
+        if (!AudioEffectPolicy.isEnabled(id)) return PlaybackService.applyAudioEffect(id)
+        val sid = PlaybackService.exoAudioSessionId()
+        if (sid <= 0) return false
+        fxSession = sid
+        return PlaybackService.applyAudioEffect(id)
     }
 
     fun useSpeed(v: Float) {
@@ -735,6 +788,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         super.onCleared()
+        runCatching { PlaybackService.releaseAudioEffect() }
         runCatching { vlc?.release() }
         runCatching { controller?.release() }
         runCatching { future.cancel(true) }

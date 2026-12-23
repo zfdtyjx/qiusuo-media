@@ -35,6 +35,7 @@ class PlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true)
             .build()
+        playerRef = player
         mediaSession = MediaSession.Builder(this, player).build()
     }
 
@@ -48,11 +49,39 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        releaseAudioEffect()
+        playerRef = null
         mediaSession?.run {
             player.release()
             release()
         }
         mediaSession = null
         super.onDestroy()
+    }
+
+    companion object {
+        /** MediaController 拿不到 ExoPlayer 的音频会话号，所以由同进程的 Service 持有 ExoPlayer 引用，代挂系统音效。 */
+        @Volatile
+        private var playerRef: ExoPlayer? = null
+        private val audioFx = AudioEffects()
+
+        /** ExoPlayer 当前音频会话号（还没开始出声时可能为 0）。 */
+        fun exoAudioSessionId(): Int = runCatching { playerRef?.audioSessionId ?: 0 }.getOrDefault(0)
+
+        /** 把音效预设挂到 ExoPlayer 的音频会话；返回是否至少启用一项（标准预设=true）。 */
+        fun applyAudioEffect(presetId: String): Boolean {
+            val id = com.qiusuo.media.domain.AudioEffectPolicy.normalizeId(presetId)
+            if (!com.qiusuo.media.domain.AudioEffectPolicy.isEnabled(id)) {
+                audioFx.release()
+                return true
+            }
+            val sid = exoAudioSessionId()
+            if (sid <= 0) return false
+            return audioFx.apply(sid, id)
+        }
+
+        fun releaseAudioEffect() {
+            runCatching { audioFx.release() }
+        }
     }
 }

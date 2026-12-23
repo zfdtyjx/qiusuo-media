@@ -216,6 +216,22 @@ public class MediaDomainPolicyTest {
         check("跟随系统/未知模式 → UNSPECIFIED(-1)", ScreenOrientationPolicy.toAndroidRequestedOrientation(ScreenOrientationPolicy.MODE_FOLLOW_SYSTEM) == -1
                 && ScreenOrientationPolicy.toAndroidRequestedOrientation(99) == -1);
 
+        System.out.println("== AudioEffectPolicy: 音效预设 ==");
+        check("5 个预设，第一个是标准", AudioEffectPolicy.PRESET_IDS.length == 5 && "standard".equals(AudioEffectPolicy.PRESET_IDS[0]));
+        check("空/未知 id 归一化为标准", "standard".equals(AudioEffectPolicy.normalizeId(null)) && "standard".equals(AudioEffectPolicy.normalizeId("xxx")) && "zunxiang".equals(AudioEffectPolicy.normalizeId("zunxiang")));
+        check("isKnown 判定", AudioEffectPolicy.isKnown("immersive") && !AudioEffectPolicy.isKnown("surround") && !AudioEffectPolicy.isKnown(null));
+        check("中文名：臻享 / 全景环绕 / 标准", "臻享".equals(AudioEffectPolicy.label("zunxiang")) && "全景环绕".equals(AudioEffectPolicy.label("immersive")) && "标准".equals(AudioEffectPolicy.label("abc")));
+        check("next 循环切换：标准→人声→…→全景→标准", "vocal".equals(AudioEffectPolicy.next("standard")) && "zunxiang".equals(AudioEffectPolicy.next("vocal")) && "standard".equals(AudioEffectPolicy.next("immersive")));
+        check("标准不启用音效，其余启用", !AudioEffectPolicy.isEnabled("standard") && !AudioEffectPolicy.isEnabled(null) && AudioEffectPolicy.isEnabled("zunxiang"));
+        check("标准三段增益全 0", Arrays.equals(new int[]{0, 0, 0}, AudioEffectPolicy.bandGainsMb("standard")) && Arrays.equals(new int[]{0, 0, 0}, AudioEffectPolicy.bandGainsMb("unknown")));
+        check("臻享：低中高都提，中频比低音弱", Arrays.equals(new int[]{350, 300, 350}, AudioEffectPolicy.bandGainsMb("zunxiang")));
+        check("全景：高频 450、低频 250、中频 100", Arrays.equals(new int[]{250, 100, 450}, AudioEffectPolicy.bandGainsMb("immersive")));
+        check("动感低音：低频 650 最高", AudioEffectPolicy.bandGainsMb("bass")[0] == 650 && AudioEffectPolicy.bandGainsMb("bass")[1] == 0);
+        check("低频增强强度：动感低音 700 > 臻享 450 > 全景 350 > 人声 0", AudioEffectPolicy.bassBoostStrength("bass") == 700 && AudioEffectPolicy.bassBoostStrength("zunxiang") == 450 && AudioEffectPolicy.bassBoostStrength("immersive") == 350 && AudioEffectPolicy.bassBoostStrength("vocal") == 0);
+        check("虚拟环绕强度：全景 850 最高，动感低音/标准为 0", AudioEffectPolicy.virtualizerStrength("immersive") == 850 && AudioEffectPolicy.virtualizerStrength("zunxiang") == 350 && AudioEffectPolicy.virtualizerStrength("bass") == 0 && AudioEffectPolicy.virtualizerStrength("standard") == 0);
+        check("频段映射：≤250 低音、250~2500 中频、≥2500 高音", AudioEffectPolicy.gainMbForFrequencyHz(1, 2, 3, 60) == 1 && AudioEffectPolicy.gainMbForFrequencyHz(1, 2, 3, 250) == 1 && AudioEffectPolicy.gainMbForFrequencyHz(1, 2, 3, 1000) == 2 && AudioEffectPolicy.gainMbForFrequencyHz(1, 2, 3, 2500) == 3 && AudioEffectPolicy.gainMbForFrequencyHz("immersive", 8000) == 450);
+        check("每个预设都有说明文案且互不相同", AudioEffectPolicy.summary("standard").length() > 0 && !AudioEffectPolicy.summary("zunxiang").equals(AudioEffectPolicy.summary("immersive")) && !AudioEffectPolicy.summary("vocal").equals(AudioEffectPolicy.summary("bass")));
+
         System.out.println("== 结果：通过 " + passed + "，失败 " + failed + " ==");
         if (failed > 0) System.exit(1);
     }

@@ -78,6 +78,7 @@ import com.qiusuo.media.AppViewModel
 import com.qiusuo.media.BuildConfig
 import com.qiusuo.media.Prefs
 import com.qiusuo.media.ProgressUi
+import com.qiusuo.media.domain.AudioEffectPolicy
 import com.qiusuo.media.domain.MediaDecodePolicy
 import com.qiusuo.media.data.MediaItem
 import com.qiusuo.media.data.PlayMode
@@ -104,7 +105,7 @@ fun AppRoot(vm: AppViewModel) {
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
             Column {
-                MiniPlayer(vm, onOpen = { if (vm.playingKind == 2) vm.showVideo = true })
+                MiniPlayer(vm, onOpen = { if (vm.playingKind == 2) vm.showVideo = true else vm.openNowPlaying() })
                 NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
                     tabs.forEachIndexed { i, label ->
                         NavigationBarItem(
@@ -141,6 +142,7 @@ fun AppRoot(vm: AppViewModel) {
     }
 
     if (vm.showVideo) VideoScreen(vm)
+    if (vm.nowPlayingOpen && vm.playingKind != 2) MusicScreen(vm)
     if (settingsOpen) SettingsScreen(vm) { settingsOpen = false }
     vm.progress?.let { ProgressDialog(it) }
     vm.newVersion?.let { UpdateDialog(vm, it) }
@@ -587,6 +589,18 @@ private fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     )
                 }
             }
+            item { GroupTitle("音效") }
+            item {
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 4.dp)) {
+                        items(AudioEffectPolicy.PRESET_IDS.toList()) { id ->
+                            FilterChip(selected = vm.audioEffect == id, onClick = { vm.useAudioEffect(id) }, label = { Text(AudioEffectPolicy.label(id), fontSize = 11.sp) })
+                        }
+                    }
+                    Text("当前：${AudioEffectPolicy.label(vm.audioEffect)} —— ${AudioEffectPolicy.summary(vm.audioEffect)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("标准＝原声；其余预设走系统均衡器/低音增强/虚拟环绕（VLC 引擎用自带均衡器），手机不支持时自动保持原声。", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 2.dp, bottom = 6.dp))
+                }
+            }
             item { GroupTitle("缓存") }
             item {
                 Column(Modifier.padding(horizontal = 16.dp)) {
@@ -621,7 +635,7 @@ private fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             item { GroupTitle("关于") }
             item {
                 Text(
-                    "求索影音 1.2.0 · 音视频一体播放器\n双引擎：Media3 ExoPlayer（硬解优先）+ VideoLAN libVLC 3.6.5（开源兜底：AVI/WMV/ASF/RM/RMVB/APE、图形字幕、ExoPlayer 解码失败自动切换）\n视频横屏播放：顶栏「横屏/竖屏」一键切换，锁定传感器横屏（正/反横屏都行），横屏自动隐藏状态栏导航栏，退出播放页恢复跟随系统\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json，资源热更新 web.json（覆盖层 10 秒未就绪自动回滚）。",
+                    "求索影音 1.3.0 · 音视频一体播放器\n双引擎：Media3 ExoPlayer（硬解优先）+ VideoLAN libVLC 3.6.5（开源兜底：AVI/WMV/ASF/RM/RMVB/APE、图形字幕、ExoPlayer 解码失败自动切换）\n视频横屏播放：顶栏「横屏/竖屏」一键切换，锁定传感器横屏（正/反横屏都行），横屏自动隐藏状态栏导航栏，退出播放页恢复跟随系统\n音乐播放：全屏播放页（点底部播放条打开），顺序/列表循环/单曲循环/随机四种播放模式一键切换，音效五档：标准/人声增强/臻享/动感低音/全景环绕（系统均衡器+低音增强+虚拟环绕，VLC 引擎走自带均衡器）\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json，资源热更新 web.json（覆盖层 10 秒未就绪自动回滚）。",
                     fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)
                 )
             }
@@ -642,7 +656,11 @@ private fun MiniPlayer(vm: AppViewModel, onOpen: () -> Unit) {
             }
             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                 Text(vm.playingTitle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(fmtDuration(vm.position) + " / " + fmtDuration(vm.duration), fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    fmtDuration(vm.position) + " / " + fmtDuration(vm.duration) + " · " + vm.playMode.label +
+                        if (vm.playingKind == 2) "" else " · " + AudioEffectPolicy.label(vm.audioEffect),
+                    fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
             IconButton(onClick = { vm.togglePlay() }) {
                 Icon(if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "播放/暂停", tint = MaterialTheme.colorScheme.primary)

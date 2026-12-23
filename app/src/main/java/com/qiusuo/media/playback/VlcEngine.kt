@@ -7,6 +7,7 @@ import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.interfaces.IMedia
 import org.videolan.libvlc.util.VLCVideoLayout
+import com.qiusuo.media.domain.AudioEffectPolicy
 import java.io.File
 
 /**
@@ -36,6 +37,7 @@ class VlcEngine(context: Context) {
     private var viewsAttached = false
     private var lastRate = 1.0f
     private var released = false
+    private var effectId = AudioEffectPolicy.PRESET_STANDARD
 
     private val events = MediaPlayer.EventListener { ev ->
         when (ev.type) {
@@ -60,6 +62,7 @@ class VlcEngine(context: Context) {
         media = m
         p.setMedia(m)
         p.setRate(lastRate)
+        applyEffectTo(p)
         attachIfNeeded()
         p.play()
     }
@@ -105,6 +108,34 @@ class VlcEngine(context: Context) {
         if (viewsAttached) {
             runCatching { player?.detachViews() }
             viewsAttached = false
+        }
+    }
+
+    /**
+     * 给 VLC 引擎设音效预设（APE/RMVB 等走 VLC 的条目也能用音效）。
+     * 用 libVLC 自带均衡器按频段映射三段增益，标准＝关闭均衡器；不依赖 Android audiofx 会话。
+     */
+    fun setAudioEffect(presetId: String) {
+        effectId = AudioEffectPolicy.normalizeId(presetId)
+        player?.let { applyEffectTo(it) }
+    }
+
+    private fun applyEffectTo(p: MediaPlayer) {
+        runCatching {
+            val id = AudioEffectPolicy.normalizeId(effectId)
+            if (!AudioEffectPolicy.isEnabled(id)) {
+                p.setEqualizer(null)
+                return
+            }
+            val eq = MediaPlayer.Equalizer.create() ?: return
+            val bands = MediaPlayer.Equalizer.getBandCount()
+            for (i in 0 until bands) {
+                val freq = MediaPlayer.Equalizer.getBandFrequency(i).toInt()
+                val mb = AudioEffectPolicy.gainMbForFrequencyHz(id, freq)
+                // millibel → dB，夹在 ±9dB，避免小声卡破音
+                eq.setAmp(i, (mb / 100f).coerceIn(-9f, 9f))
+            }
+            p.setEqualizer(eq)
         }
     }
 
