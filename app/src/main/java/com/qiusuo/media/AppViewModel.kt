@@ -2,7 +2,10 @@ package com.qiusuo.media
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.IntentSender
+import android.provider.MediaStore
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +29,8 @@ import com.qiusuo.media.data.PlayMode
 import com.qiusuo.media.data.Scanner
 import com.qiusuo.media.data.SortBy
 import com.qiusuo.media.domain.AudioEffectPolicy
+import com.qiusuo.media.domain.CacheDownloadPolicy
+import com.qiusuo.media.domain.MediaDeletePolicy
 import com.qiusuo.media.domain.HttpResumable
 import com.qiusuo.media.domain.MediaClassifyPolicy
 import com.qiusuo.media.domain.MediaDecodePolicy
@@ -90,6 +95,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 当前音效预设：standard / vocal / zunxiang / bass / immersive。 */
     var audioEffect by mutableStateOf(AudioEffectPolicy.normalizeId(Prefs.audioEffect))
     private var fxSession = -1
+
+    // ---------- 删除 / 离线缓存管理 ----------
+    /** 等待用户确认删除的条目（UI 弹确认框）。 */
+    var pendingDelete by mutableStateOf<MediaItem?>(null)
+    private var deletingItem: MediaItem? = null
 
     // ---------- 双引擎状态 ----------
     /** 当前这条是不是 VLC 开源兜底引擎在放（false = Media3 ExoPlayer）。 */
@@ -643,14 +653,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 缓存到本地：断点续传 → 大小校验 → 入库（sourceType=2），离线可检索播放。 */
     fun cacheOnline(track: OnlineTrack) {
+        // 规则：在线内容只有开源音乐允许下载，视频一律只在线播放
+        if (!CacheDownloadPolicy.canDownload(track.video)) {
+            toast = CacheDownloadPolicy.denyReason(track.video)
+            return
+        }
         if (cacheBusy) { toast = "已有缓存在进行中"; return }
         cacheBusy = true
         progress = ProgressUi(title = "缓存：${track.title}", line = "正在解析直链…")
         viewModelScope.launch {
             try {
                 val resolved = ArchiveOrg.resolve(track) ?: throw java.io.IOException("解析直链失败")
+                if (!CacheDownloadPolicy.canDownload(resolved.video)) throw java.io.IOException(CacheDownloadPolicy.denyReason(resolved.video))
                 val app = getApplication<Application>()
-                val dir = File(app.filesDir, "cache_media").apply { mkdirs() }
+                val dir = File(cacheDirForDisplay()).apply { mkdirs() }
                 val fileName = safeName(resolved.title) + "." + resolved.ext
                 val target = File(dir, fileName)
                 if (target.exists() && target.length() > MIN_CACHED_BYTES) {
@@ -707,6 +723,123 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 cacheBusy = false
             }
         }
+    }
+
+    // ---------- 离线缓存管理 / 删除 ----------
+
+    /** 离线缓存存放目录的绝对路径（展示给用户看）。 */
+    fun cacheDirForDisplay(): String = CacheDownloadPolicy.cacheDir(getApplication<Application>().filesDir.absolutePath)
+
+    /** 已下载到本地的离线内容（只有音乐能下载，全部为 sourceType=2）。 */
+    fun cachedItems(): List<MediaItem> = items.filter { it.sourceType == 2 }.sortedByDescending { it.id }
+
+    fun cachedTotalBytes(): Long = cachedItems().sumOf { it.size }
+
+    /** 点删除按钮：先挂起，由 UI 弹确认框。 */
+    fun askDelete(item: MediaItem) {
+        if (!MediaDeletePolicy.canDelete(item.kind, item.sourceType)) {
+            toast = "这里只支持删除音乐文件；本地视频请在系统相册/文件管理里删"
+            return
+        }
+        pendingDelete = item
+    }
+
+    fun cancelDelete() { pendingDelete = null }
+
+    /**
+     * 确认删除：
+     * - 本地媒体库条目（content://）→ 返回系统删除确认的 IntentSender，由界面拉起；用户同意后回调 finishSystemDelete(true)
+     * - 离线缓存（filesDir/cache_media 下的文件）→ 校验在缓存目录内后直接删文件 + 删库，返回 null
+     * - 在线播放记录（仅 http 地址，无本地文件）→ 只删库，返回 null
+     */
+    fun confirmDelete(item: MediaItem): IntentSender? {
+        pendingDelete = null
+        deletingItem = item
+        val app = getApplication<Application>()
+        return when (MediaDeletePolicy.modeOf(item.sourceType, item.path)) {
+            MediaDeletePolicy.MODE_SYSTEM_REQUEST -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    runCatching {
+                        MediaStore.createDeleteRequest(app.contentResolver, listOf(Uri.parse(item.path))).intentSender
+                    }.getOrElse {
+                        deletingItem = null
+                        toast = "系统不接受删除请求：${it.message}"
+                        null
+                    }
+                } else {
+                    // Android 10 及以下：有存储权限时直接让 MediaStore 删
+                    val deleted = runCatching {
+                        app.contentResolver.delete(Uri.parse(item.path), null, null) > 0
+                    }.getOrDefault(false)
+                    if (deleted) finishDelete(item) else {
+                        deletingItem = null
+                        toast = "系统拒绝删除该文件"
+                    }
+                    null
+                }
+            }
+            MediaDeletePolicy.MODE_FILE -> {
+                val f = File(item.path.removePrefix("file://"))
+                val allowed = if (item.sourceType == 2) {
+                    MediaDeletePolicy.isSafeCacheFile(cacheDirForDisplay(), f.absolutePath)
+                } else {
+                    true
+                }
+                if (!allowed) {
+                    deletingItem = null
+                    toast = "该文件不在离线缓存目录内，已拒绝删除"
+                    return null
+                }
+                val gone = runCatching { !f.exists() || f.delete() }.getOrDefault(false)
+                if (gone) finishDelete(item) else {
+                    deletingItem = null
+                    toast = "文件删除失败（可能被占用或没有权限）"
+                }
+                null
+            }
+            else -> {
+                finishDelete(item)
+                null
+            }
+        }
+    }
+
+    /** 系统删除确认弹窗返回（RESULT_OK = 用户同意删了）。 */
+    fun finishSystemDelete(approved: Boolean) {
+        val item = deletingItem
+        deletingItem = null
+        if (item == null) return
+        if (!approved) { toast = "已取消删除"; return }
+        finishDelete(item)
+    }
+
+    private fun finishDelete(item: MediaItem) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { db.remove(item.id) }
+            if (playingId == item.id) stopPlaybackForDelete()
+            queueItems = queueItems.filter { it.id != item.id }
+            items = withContext(Dispatchers.IO) { db.all() }
+            toast = "已删除：${item.title}"
+        }
+    }
+
+    /** 正在播的条目被删了：停播并清掉底部播放条/视频页/音乐页。 */
+    private fun stopPlaybackForDelete() {
+        if (usingVlc) {
+            runCatching { vlc?.stop() }
+        } else {
+            runCatching { controller?.stop() }
+            runCatching { controller?.clearMediaItems() }
+        }
+        usingVlc = false
+        isPlaying = false
+        playingId = -1
+        playingTitle = ""
+        playingKind = 0
+        position = 0L
+        duration = 0L
+        nowPlayingOpen = false
+        showVideo = false
     }
 
     // ---------- 更新 ----------

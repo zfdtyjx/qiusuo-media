@@ -1,6 +1,10 @@
 package com.qiusuo.media.ui
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +26,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
@@ -79,6 +84,7 @@ import com.qiusuo.media.BuildConfig
 import com.qiusuo.media.Prefs
 import com.qiusuo.media.ProgressUi
 import com.qiusuo.media.domain.AudioEffectPolicy
+import com.qiusuo.media.domain.MediaDeletePolicy
 import com.qiusuo.media.domain.MediaDecodePolicy
 import com.qiusuo.media.data.MediaItem
 import com.qiusuo.media.data.PlayMode
@@ -94,12 +100,19 @@ private val tabs = listOf("首页", "本地库", "在线", "队列", "我的")
 fun AppRoot(vm: AppViewModel) {
     var tab by remember { mutableStateOf(0) }
     var settingsOpen by remember { mutableStateOf(false) }
+    var cacheOpen by remember { mutableStateOf(false) }
+
+    // 本地音乐（MediaStore content://）删除要系统弹窗确认：拉起系统删除请求，回来再回调
+    val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        vm.finishSystemDelete(res.resultCode == Activity.RESULT_OK)
+    }
 
     // 框架第 10 条：UI 首帧就绪握手，10 秒内调用则确认 web.json 覆盖层生效
     LaunchedEffect(Unit) { vm.appReady() }
 
     BackHandler(enabled = vm.showVideo) { vm.closeVideo() }
     BackHandler(enabled = !vm.showVideo && settingsOpen) { settingsOpen = false }
+    BackHandler(enabled = !vm.showVideo && !settingsOpen && cacheOpen) { cacheOpen = false }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -132,11 +145,11 @@ fun AppRoot(vm: AppViewModel) {
     ) { pad ->
         Box(Modifier.fillMaxSize().padding(pad)) {
             when (tab) {
-                0 -> HomeScreen(vm, onGoLibrary = { tab = 1 }, onGoOnline = { tab = 2 })
+                0 -> HomeScreen(vm, onGoLibrary = { tab = 1 }, onGoOnline = { tab = 2 }, onOpenCache = { cacheOpen = true })
                 1 -> LibraryScreen(vm)
                 2 -> OnlineScreen(vm)
                 3 -> QueueScreen(vm)
-                else -> MineScreen(vm, onOpenSettings = { settingsOpen = true })
+                else -> MineScreen(vm, onOpenSettings = { settingsOpen = true }, onOpenCache = { cacheOpen = true })
             }
         }
     }
@@ -144,6 +157,21 @@ fun AppRoot(vm: AppViewModel) {
     if (vm.showVideo) VideoScreen(vm)
     if (vm.nowPlayingOpen && vm.playingKind != 2) MusicScreen(vm)
     if (settingsOpen) SettingsScreen(vm) { settingsOpen = false }
+    if (cacheOpen) CacheScreen(vm) { cacheOpen = false }
+    // 删除确认弹窗（本地音乐/缓存音乐/在线记录，按来源显示不同后果）
+    vm.pendingDelete?.let { item ->
+        DeleteConfirmDialog(
+            item = item,
+            onDismiss = { vm.cancelDelete() },
+            onConfirm = {
+                val sender = vm.confirmDelete(item)
+                if (sender != null) {
+                    runCatching { deleteLauncher.launch(IntentSenderRequest.Builder(sender).build()) }
+                        .onFailure { vm.finishSystemDelete(false) }
+                }
+            }
+        )
+    }
     vm.progress?.let { ProgressDialog(it) }
     vm.newVersion?.let { UpdateDialog(vm, it) }
 
@@ -185,7 +213,7 @@ fun AppRoot(vm: AppViewModel) {
 // ---------------- 首页 ----------------
 
 @Composable
-private fun HomeScreen(vm: AppViewModel, onGoLibrary: () -> Unit, onGoOnline: () -> Unit) {
+private fun HomeScreen(vm: AppViewModel, onGoLibrary: () -> Unit, onGoOnline: () -> Unit, onOpenCache: () -> Unit) {
     val videos = vm.count(2)
     val audios = vm.count(1)
     val recents = (vm.recents(2) + vm.recents(1)).sortedByDescending { it.lastPlayed }.take(12)
@@ -242,7 +270,7 @@ private fun HomeScreen(vm: AppViewModel, onGoLibrary: () -> Unit, onGoOnline: ()
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     MenuRow(Icons.Filled.Public, "开源在线资源", "Internet Archive 的 CC/公共领域条目", onGoOnline)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MenuRow(Icons.Filled.Cloud, "离线缓存", "缓存到本地，断网也能看能听", onGoLibrary)
+                    MenuRow(Icons.Filled.Cloud, "离线缓存", "已下载 ${vm.cachedItems().size} 个 · 看存放地址、删除文件", onOpenCache)
                 }
             }
         }
@@ -391,6 +419,16 @@ private fun MediaRow(vm: AppViewModel, m: MediaItem, onClick: () -> Unit) {
                 modifier = Modifier.size(18.dp)
             )
         }
+        // 音乐文件（本地/离线缓存）可删；本地视频不在这里删
+        if (m.kind == 1) {
+            IconButton(onClick = { vm.askDelete(m) }) {
+                Icon(
+                    Icons.Filled.Delete, "删除",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
 }
 
@@ -415,7 +453,7 @@ private fun OnlineScreen(vm: AppViewModel) {
             }
         )
         Text(
-            "来源：Internet Archive（只保留 licenseurl 含 creativecommons / publicdomain 的条目）",
+            "来源：Internet Archive（只保留 licenseurl 含 creativecommons / publicdomain 的条目）· 在线视频只在线播放，只有开源音乐可下载到本地",
             fontSize = 10.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
@@ -437,7 +475,11 @@ private fun OnlineScreen(vm: AppViewModel) {
                         )
                     }
                     IconButton(onClick = { vm.playOnline(t) }) { Icon(Icons.Filled.PlayArrow, "播放", tint = MaterialTheme.colorScheme.primary) }
-                    IconButton(onClick = { vm.cacheOnline(t) }) { Icon(Icons.Filled.Cloud, "缓存") }
+                    if (t.video) {
+                        Text("仅在线播放", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        IconButton(onClick = { vm.cacheOnline(t) }) { Icon(Icons.Filled.Cloud, "下载到本地") }
+                    }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
             }
@@ -491,7 +533,7 @@ private fun QueueScreen(vm: AppViewModel) {
 // ---------------- 我的 ----------------
 
 @Composable
-private fun MineScreen(vm: AppViewModel, onOpenSettings: () -> Unit) {
+private fun MineScreen(vm: AppViewModel, onOpenSettings: () -> Unit, onOpenCache: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -510,7 +552,7 @@ private fun MineScreen(vm: AppViewModel, onOpenSettings: () -> Unit) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     MenuRow(Icons.Filled.Favorite, "收藏", "视频 ${vm.favorites(2).size} · 音乐 ${vm.favorites(1).size}") { vm.notify("收藏在本地库列表右上角的心形按钮里切换") }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MenuRow(Icons.Filled.Cloud, "离线缓存", "${vm.items.count { it.sourceType == 2 }} 个条目", { vm.notify("在在线页点云朵图标即可缓存到本地") })
+                    MenuRow(Icons.Filled.Cloud, "离线缓存", "已下载 ${vm.cachedItems().size} 个 · ${com.qiusuo.media.domain.UpdateProgressPolicy.humanSize(vm.cachedTotalBytes())} · 看存放地址、删除", onOpenCache)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     MenuRow(Icons.Filled.CheckCircle, "异常文件", "${vm.abnormal().size} 个（解析不完整）", { vm.notify("异常文件：" + (vm.abnormal().take(3).joinToString("、") { it.title }.ifBlank { "无" })) })
                 }
@@ -635,7 +677,7 @@ private fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             item { GroupTitle("关于") }
             item {
                 Text(
-                    "求索影音 1.3.0 · 音视频一体播放器\n双引擎：Media3 ExoPlayer（硬解优先）+ VideoLAN libVLC 3.6.5（开源兜底：AVI/WMV/ASF/RM/RMVB/APE、图形字幕、ExoPlayer 解码失败自动切换）\n视频横屏播放：顶栏「横屏/竖屏」一键切换，锁定传感器横屏（正/反横屏都行），横屏自动隐藏状态栏导航栏，退出播放页恢复跟随系统\n音乐播放：全屏播放页（点底部播放条打开），顺序/列表循环/单曲循环/随机四种播放模式一键切换，音效五档：标准/人声增强/臻享/动感低音/全景环绕（系统均衡器+低音增强+虚拟环绕，VLC 引擎走自带均衡器）\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json，资源热更新 web.json（覆盖层 10 秒未就绪自动回滚）。",
+                    "求索影音 1.4.0 · 音视频一体播放器\n双引擎：Media3 ExoPlayer（硬解优先）+ VideoLAN libVLC 3.6.5（开源兜底：AVI/WMV/ASF/RM/RMVB/APE、图形字幕、ExoPlayer 解码失败自动切换）\n视频横屏播放：顶栏「横屏/竖屏」一键切换，锁定传感器横屏（正/反横屏都行），横屏自动隐藏状态栏导航栏，退出播放页恢复跟随系统\n音乐播放：全屏播放页（点底部播放条打开），顺序/列表循环/单曲循环/随机四种播放模式一键切换，音效五档：标准/人声增强/臻享/动感低音/全景环绕（系统均衡器+低音增强+虚拟环绕，VLC 引擎走自带均衡器）\n下载与删除：在线视频只支持在线播放不提供下载，只有开源音乐可下载到本地；离线缓存管理页显示完整存放地址并可逐条删除；本地音乐在本地库行尾有删除按钮（系统确认后删除文件并移出媒体库）\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json，资源热更新 web.json（覆盖层 10 秒未就绪自动回滚）。",
                     fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)
                 )
             }
@@ -740,4 +782,37 @@ fun fmtDuration(ms: Long): String {
     val s = totalSec % 60
     return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s)
     else String.format(Locale.US, "%02d:%02d", m, s)
+}
+
+/** 删除确认弹窗：按条目来源显示不同后果（本地音乐文件 / 离线缓存文件 / 在线记录）。 */
+@Composable
+private fun DeleteConfirmDialog(item: MediaItem, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("删除《${item.title}》？", fontSize = 15.sp) },
+        text = {
+            Column {
+                val src = when (item.sourceType) {
+                    1 -> "本地音乐文件"
+                    2 -> "离线缓存文件"
+                    else -> "在线播放记录"
+                }
+                Text("类型：$src", fontSize = 12.sp)
+                if (item.path.isNotBlank()) {
+                    Text(
+                        (if (item.sourceType == 2) "存放地址：" else "位置：") + item.path,
+                        fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+                Text(
+                    MediaDeletePolicy.confirmHint(item.sourceType),
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 6.dp)
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onConfirm) { Text("删除", color = MaterialTheme.colorScheme.primary) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
 }

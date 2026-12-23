@@ -232,6 +232,23 @@ public class MediaDomainPolicyTest {
         check("频段映射：≤250 低音、250~2500 中频、≥2500 高音", AudioEffectPolicy.gainMbForFrequencyHz(1, 2, 3, 60) == 1 && AudioEffectPolicy.gainMbForFrequencyHz(1, 2, 3, 250) == 1 && AudioEffectPolicy.gainMbForFrequencyHz(1, 2, 3, 1000) == 2 && AudioEffectPolicy.gainMbForFrequencyHz(1, 2, 3, 2500) == 3 && AudioEffectPolicy.gainMbForFrequencyHz("immersive", 8000) == 450);
         check("每个预设都有说明文案且互不相同", AudioEffectPolicy.summary("standard").length() > 0 && !AudioEffectPolicy.summary("zunxiang").equals(AudioEffectPolicy.summary("immersive")) && !AudioEffectPolicy.summary("vocal").equals(AudioEffectPolicy.summary("bass")));
 
+        System.out.println("== CacheDownloadPolicy: 在线下载规则 ==");
+        check("音乐允许下载、视频禁止下载", CacheDownloadPolicy.canDownload(false) && !CacheDownloadPolicy.canDownload(true));
+        check("视频拒绝原因含“不提供下载”，音乐为空", CacheDownloadPolicy.denyReason(true).contains("不提供下载") && CacheDownloadPolicy.denyReason(false).isEmpty());
+        check("音乐+非空地址才可下载；视频给了地址也不行", CacheDownloadPolicy.canDownload("https://archive.org/download/x/a.mp3", false) && !CacheDownloadPolicy.canDownload("", false) && !CacheDownloadPolicy.canDownload("https://archive.org/download/x/a.mp4", true));
+        check("缓存目录拼接 filesDir/cache_media", "/data/user/0/com.qiusuo.media/files/cache_media".equals(CacheDownloadPolicy.cacheDir("/data/user/0/com.qiusuo.media/files")));
+        check("缓存目录去尾斜杠、空入参回退目录名", "/x/cache_media".equals(CacheDownloadPolicy.cacheDir("/x/")) && "cache_media".equals(CacheDownloadPolicy.cacheDir("")));
+
+        System.out.println("== MediaDeletePolicy: 删除规则 ==");
+        String cdir = CacheDownloadPolicy.cacheDir("/data/user/0/com.qiusuo.media/files");
+        check("content:// → 系统确认删除", MediaDeletePolicy.modeOf(1, "content://media/external/audio/media/1") == MediaDeletePolicy.MODE_SYSTEM_REQUEST);
+        check("缓存/绝对路径 → 文件删除", MediaDeletePolicy.modeOf(2, cdir + "/a.mp3") == MediaDeletePolicy.MODE_FILE && MediaDeletePolicy.modeOf(1, "/storage/emulated/0/Music/a.mp3") == MediaDeletePolicy.MODE_FILE);
+        check("在线地址/空路径 → 只删记录", MediaDeletePolicy.modeOf(3, "https://archive.org/download/x/a.mp3") == MediaDeletePolicy.MODE_RECORD_ONLY && MediaDeletePolicy.modeOf(3, null) == MediaDeletePolicy.MODE_RECORD_ONLY);
+        check("音乐/缓存可删，本地视频不让删", MediaDeletePolicy.canDelete(1, 1) && MediaDeletePolicy.canDelete(1, 2) && MediaDeletePolicy.canDelete(1, 3) && !MediaDeletePolicy.canDelete(2, 1) && MediaDeletePolicy.canDelete(2, 2));
+        check("缓存目录下一层文件允许删", MediaDeletePolicy.isSafeCacheFile(cdir, cdir + "/晴天.mp3"));
+        check("目录外/带../子目录/目录本身/空 都拒绝", !MediaDeletePolicy.isSafeCacheFile(cdir, "/sdcard/晴天.mp3") && !MediaDeletePolicy.isSafeCacheFile(cdir, cdir + "/../x.mp3") && !MediaDeletePolicy.isSafeCacheFile(cdir, cdir + "/sub/a.mp3") && !MediaDeletePolicy.isSafeCacheFile(cdir, cdir) && !MediaDeletePolicy.isSafeCacheFile(cdir, ""));
+        check("确认提示：本地/缓存/在线分别说明后果", MediaDeletePolicy.confirmHint(1).contains("手机存储") && MediaDeletePolicy.confirmHint(2).contains("缓存文件") && MediaDeletePolicy.confirmHint(3).contains("不会删除任何文件"));
+
         System.out.println("== 结果：通过 " + passed + "，失败 " + failed + " ==");
         if (failed > 0) System.exit(1);
     }
