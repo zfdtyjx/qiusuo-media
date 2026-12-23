@@ -154,6 +154,16 @@ fun VideoScreen(vm: AppViewModel) {
         }
     }
 
+    // 视频播放期间保持屏幕常亮（FLAG_KEEP_SCREEN_ON），避免看着看着自动锁屏；暂停或退出播放页即放开，交还系统息屏
+    DisposableEffect(vm.showVideo, vm.isPlaying) {
+        val w = activity?.window
+        val keep = vm.showVideo && vm.isPlaying
+        if (w != null && keep) w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            if (w != null && keep) w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     // 退出播放页（关闭按钮/返回键）恢复跟随系统方向、恢复系统亮度，不把横屏锁定带到音乐页
     DisposableEffect(Unit) {
         onDispose {
@@ -165,6 +175,7 @@ fun VideoScreen(vm: AppViewModel) {
                     val lp = w.attributes
                     lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                     w.attributes = lp
+                    w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 }
             }
         }
