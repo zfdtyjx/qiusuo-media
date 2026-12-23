@@ -1,0 +1,29 @@
+name: sync-1.5.0
+
+on:
+  push:
+    paths:
+      - ".release/source-zip-1.5.0.txt"
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 下载并校验 1.5.0 源码补丁后覆盖入库
+        run: |
+          set -euo pipefail
+          URL=$(tr -d '\r\n' < .release/source-zip-1.5.0.txt)
+          curl -L --retry 3 --fail --max-time 300 -o /tmp/src.zip "$URL"
+          echo "8a730aea322f7c4a64be5e8dee42a34d096b7f5e93b62db783e3b38e735577bd  /tmp/src.zip" | sha256sum -c -
+          unzip -o /tmp/src.zip -d .
+          git config user.name "qiusuo-release-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -A
+          git commit -m "release: 1.5.0 源码（播放记录/续播/来源分类/Wi-Fi缓存/缓存上限/收藏页）"
+          git push origin HEAD:main
