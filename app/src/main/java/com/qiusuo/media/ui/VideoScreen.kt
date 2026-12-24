@@ -436,7 +436,7 @@ fun VideoScreen(vm: AppViewModel) {
             if (!compact) {
                 Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(
-                        "队列 ${vm.queueItems.size} 条 · ${vm.playMode.label}",
+                        "播放列表 ${vm.queueItems.size} 条 · ${vm.playMode.label}",
                         color = Color(0xFFBDBDBD), fontSize = 10.sp,
                         modifier = Modifier.clickable { vm.closeVideo() }
                     )
