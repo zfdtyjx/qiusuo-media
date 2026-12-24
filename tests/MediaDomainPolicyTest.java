@@ -368,6 +368,39 @@ public class MediaDomainPolicyTest {
                         && "共 2 条 · 总时长 3 小时 5 分".equals(QueueEditPolicy.summary(2, 185 * 60000L))
                         && "未知".equals(QueueEditPolicy.humanDuration(0)));
 
+        System.out.println("== UrlSourcePolicy: 自己贴地址就能播 ==");
+        check("协议白名单：http/https/rtsp/rtmp 收，ftp/file/裸路径不收",
+                UrlSourcePolicy.isValid("https://a.b/x.mp4")
+                        && UrlSourcePolicy.isValid("http://192.168.1.10:8096/v.mp4")
+                        && UrlSourcePolicy.isValid("rtsp://cam.local:554/stream")
+                        && UrlSourcePolicy.isValid("rtmp://live.example/app/key")
+                        && !UrlSourcePolicy.isValid("ftp://a.b/x.mp4")
+                        && !UrlSourcePolicy.isValid("file:///sdcard/x.mp4")
+                        && !UrlSourcePolicy.isValid("D:/movie/x.mp4")
+                        && !UrlSourcePolicy.isValid("https://")
+                        && !UrlSourcePolicy.isValid(""));
+        check("带空格/中文括号的手误地址直接拒", !UrlSourcePolicy.isValid("https://a.b/my movie.mp4")
+                && !UrlSourcePolicy.isValid("https://a.b/x .mp4"));
+        check("主机名含端口", "192.168.1.10:8096".equals(UrlSourcePolicy.hostOf("http://192.168.1.10:8096/v.mp4?x=1"))
+                && "a.b".equals(UrlSourcePolicy.hostOf("https://a.b")));
+        check("容器名忽略查询串与锚点", "mp4".equals(UrlSourcePolicy.containerOf("https://a.b/v.mp4?token=abc"))
+                && "m3u8".equals(UrlSourcePolicy.containerOf("https://a.b/live/index.m3u8#t=10"))
+                && "".equals(UrlSourcePolicy.containerOf("https://a.b/live/")));
+        check("标题取最后一段并去扩展名、下划线变空格",
+                "My Movie".equals(UrlSourcePolicy.titleOf("https://a.b/dir/My_Movie.mp4?t=1"))
+                        && "第01集".equals(UrlSourcePolicy.titleOf("https://a.b/%E7%AC%AC01%E9%9B%86.mkv"))
+                        && "a.b".equals(UrlSourcePolicy.titleOf("https://a.b/")));
+        check("类型判定：音频扩展名算音乐，其余含流都按视频",
+                !UrlSourcePolicy.looksVideo("https://a.b/song.mp3")
+                        && !UrlSourcePolicy.looksVideo("https://a.b/song.flac")
+                        && UrlSourcePolicy.looksVideo("https://a.b/live/index.m3u8")
+                        && UrlSourcePolicy.looksVideo("https://a.b/v.mp4")
+                        && UrlSourcePolicy.looksVideo("https://a.b/noext"));
+        check("只有 archive 的 /download/ 直链需要在播放前重解析，别家地址原样播",
+                UrlSourcePolicy.needsRehydrate("https://archive.org/download/abc123/film.mp4")
+                        && !UrlSourcePolicy.needsRehydrate("https://cdn.example.com/v.mp4")
+                        && !UrlSourcePolicy.needsRehydrate("http://192.168.1.10:8096/v.mp4"));
+
         System.out.println("== 结果：通过 " + passed + "，失败 " + failed + " ==");
         if (failed > 0) System.exit(1);
     }

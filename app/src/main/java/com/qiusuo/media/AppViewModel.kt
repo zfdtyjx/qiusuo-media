@@ -46,6 +46,7 @@ import com.qiusuo.media.domain.QueueEditPolicy
 import com.qiusuo.media.domain.ResumePolicy
 import com.qiusuo.media.domain.SleepTimerPolicy
 import com.qiusuo.media.domain.SkipMarkPolicy
+import com.qiusuo.media.domain.UrlSourcePolicy
 import com.qiusuo.media.domain.UpdateGuard
 import com.qiusuo.media.domain.UpdatePolicy
 import com.qiusuo.media.domain.UpdateProgressPolicy
@@ -154,6 +155,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var onlineResults by mutableStateOf<List<OnlineTrack>>(emptyList())
     var onlineLoading by mutableStateOf(false)
     var onlineError by mutableStateOf("")
+    /** 在线页“自己贴地址”输入框内容。 */
+    var onlineUrlInput by mutableStateOf("")
 
     // ---------- 更新/缓存面板 ----------
     var progress by mutableStateOf<ProgressUi?>(null)
@@ -468,7 +471,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val safeIndex = index.coerceIn(0, list.size - 1)
         val item = list[safeIndex]
         // 在线记录：库里存的是当时的直链，可能过期或源站换文件；先重新解析，成功再播，失败给明确原因
-        if (item.sourceType == 3 && OnlineRecordPolicy.isOnlinePath(item.path)) {
+        if (item.sourceType == 3 && UrlSourcePolicy.needsRehydrate(item.path)) {
             queueItems = list
             if (item.kind == 2) showVideo = false
             viewModelScope.launch {
@@ -1136,6 +1139,51 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun ensureOnlineLoaded() {
         if (onlineLoading || onlineResults.isNotEmpty() || onlineError.isNotBlank()) return
         onlineSearch(onlineQuery)
+    }
+
+    /**
+     * 自己贴地址直接播：软件不猜源站结构，地址给什么就用 VLC 兼容引擎播什么。
+     * 支持 http/https 直链、HLS(m3u8)、RTSP/RTMP 与局域网地址；播放记录按在线条目存一条，可删。
+     */
+    fun playOnlineUrl(raw: String) {
+        val url = raw.trim()
+        if (!UrlSourcePolicy.isValid(url)) {
+            toast = "地址不对：要用 http:// https:// rtsp:// rtmp:// 开头，中间不能有空格"
+            return
+        }
+        val kind = if (UrlSourcePolicy.looksVideo(url)) 2 else 1
+        val title = UrlSourcePolicy.titleOf(url)
+        val host = UrlSourcePolicy.hostOf(url)
+        val m = MediaItem(
+            kind = kind,
+            sourceType = 3,
+            title = title,
+            artist = host,
+            album = "自定义地址",
+            path = url,
+            container = UrlSourcePolicy.containerOf(url),
+            durationBucket = MediaClassifyPolicy.durationBucket(0L, kind),
+            // 协议/封装没人保证 Exo 都能吃，统一交给 VLC
+            engine = MediaDecodePolicy.ENGINE_VLC,
+            searchBlob = MediaClassifyPolicy.searchBlob(title, host)
+        )
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                val exist = db.all().firstOrNull { it.path == url }
+                if (exist != null) {
+                    exist
+                } else {
+                    db.upsertAll(listOf(m))
+                    db.all().firstOrNull { it.path == url } ?: m
+                }
+            }
+            refresh()
+            val one = listOf(saved)
+            queueItems = one
+            dispatchPlay(one, 0)
+            if (saved.kind == 2) showVideo = true
+            toast = "正在用兼容引擎打开：$title"
+        }
     }
 
     /** 在线播放：先解析直链，解析成功立刻入队播放。 */

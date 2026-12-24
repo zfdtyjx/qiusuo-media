@@ -172,16 +172,24 @@ object Updater {
         latestApkVersion: String
     ): Int? = withContext(Dispatchers.IO) {
         return@withContext try {
-            // 双源（raw → jsDelivr 镜像）各自拉正文+侧车，哪一路校验通过用哪一路；两路都不过整包拒绝
+            // 双源交叉校验：正文和侧车在 CDN 上各自有缓存周期，同一源的"正文新、侧车旧"会让整包被拒，
+            // 表现就是用户明明发了新版、客户端却永远收不到轻量更新。这里把两个源的正文与两个源的侧车
+            // 交叉配对，任一组 sha 对得上就采用——校验强度不变，只是不再被单文件的旧缓存卡死。
+            val bodies = mutableListOf<String>()
+            val sides = mutableListOf<String>()
+            for (u in listOf(WEB_URL, WEB_MIRROR_URL)) {
+                try { if (WebOverlayPolicy.isHttps(u)) bodies.add(fetchText(u)) } catch (_: Exception) { }
+            }
+            for (su in listOf(WEB_SHA_URL, WEB_SHA_MIRROR_URL)) {
+                try { if (WebOverlayPolicy.isHttps(su)) sides.add(fetchText(su)) } catch (_: Exception) { }
+            }
             var text = ""
             var verified = false
-            for ((u, su) in listOf(WEB_URL to WEB_SHA_URL, WEB_MIRROR_URL to WEB_SHA_MIRROR_URL)) {
-                try {
-                    if (!WebOverlayPolicy.isHttps(u) || !WebOverlayPolicy.isHttps(su)) continue
-                    val cand = fetchText(u)
-                    val sidecar = fetchText(su)
-                    if (WebOverlayPolicy.verifySidecar(cand, sidecar)) { text = cand; verified = true; break }
-                } catch (_: Exception) { }
+            for (b in bodies) {
+                for (sc in sides) {
+                    if (WebOverlayPolicy.verifySidecar(b, sc)) { text = b; verified = true; break }
+                }
+                if (verified) break
             }
             if (!verified) return@withContext null
             if (!WebOverlayPolicy.isAcceptable(WEB_URL, text)) return@withContext null
