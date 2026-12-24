@@ -1,5 +1,10 @@
 package com.qiusuo.media.ui
 
+import kotlinx.coroutines.launch
+import com.qiusuo.media.domain.QueueEditPolicy
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.foundation.lazy.rememberLazyListState
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -105,7 +110,7 @@ import com.qiusuo.media.update.Updater
 import kotlinx.coroutines.delay
 import java.util.Locale
 
-private val tabs = listOf("首页", "本地库", "在线", "队列", "我的")
+private val tabs = listOf("首页", "本地库", "在线", "播放列表", "我的")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -598,39 +603,133 @@ private fun licenseShort(license: String): String {
     return "CC " + tail.uppercase(Locale.US).replace("/", " ").trim()
 }
 
-// ---------------- 队列 ----------------
+// ---------------- 播放列表（原来的“队列”） ----------------
 
 @Composable
 private fun QueueScreen(vm: AppViewModel) {
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val cur = vm.queueItems.indexOfFirst { it.id == vm.playingId }
+    var confirmClear by remember { mutableStateOf(false) }
+
+    // 进来就停在正在播的那首附近，不用从第 1 条往下翻几百条
+    LaunchedEffect(Unit) {
+        if (cur > 2) listState.scrollToItem(cur - 2)
+    }
+
     Column(Modifier.fillMaxSize()) {
-        Text("播放队列", fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(16.dp))
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("播放列表", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    QueueEditPolicy.summary(vm.queueItems.size, vm.queueTotalMs()) +
+                        if (cur >= 0) " · 正在播第 ${cur + 1} 条" else "",
+                    fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (cur >= 0) {
+                TextButton(onClick = { scope.launch { listState.animateScrollToItem((cur - 2).coerceAtLeast(0)) } }) {
+                    Text("定位播放中", fontSize = 12.sp)
+                }
+            }
+            if (vm.queueItems.isNotEmpty()) {
+                TextButton(onClick = { confirmClear = true }) {
+                    Text("清空", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+
         LazyRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(PlayMode.values().toList()) { m ->
                 FilterChip(selected = vm.playMode == m, onClick = { vm.usePlayMode(m) }, label = { Text(m.label, fontSize = 11.sp) })
             }
         }
+
         Text(
-            "当前 ${vm.queueItems.size} 条，队列锁定在你点播时的分类排序；列表循环＝一直播下去。",
+            "这张列表就是你点播时的那整张清单，顺序由当时的分类排序决定。点某一条可直接从它开始播；右边 ⋮ 能上移下移或从列表里拿掉，文件不会被删。",
             fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
         )
+
         if (vm.queueItems.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("还没有播放队列", fontSize = 13.sp) }
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Filled.QueueMusic, null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(44.dp))
+                    Text("还没有播放列表", fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
+                    Text("在本地库或在线随便点一首，整张清单就排在这里", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
         } else {
-            LazyColumn(Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize(), state = listState) {
                 itemsIndexed(vm.queueItems) { i, m ->
-                    Row(Modifier.fillMaxWidth().clickable { vm.playFrom(vm.queueItems, i) }.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                        Text("${i + 1}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(26.dp))
+                    val playing = m.id == vm.playingId
+                    var menu by remember(m.id) { mutableStateOf(false) }
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(if (playing) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent)
+                            .clickable { vm.playFrom(vm.queueItems, i) }
+                            .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            if (playing) "▸" else "${i + 1}",
+                            fontSize = 11.sp,
+                            color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.width(28.dp)
+                        )
                         Column(Modifier.weight(1f)) {
-                            Text(m.title, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${if (m.isVideo) "视频" else "音乐"} · ${fmtDuration(m.durationMs)}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                m.title, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                "${if (m.isVideo) "视频" else "音乐"} · ${fmtDuration(m.durationMs)}" +
+                                    if (playing && vm.isPlaying) " · 正在播放" else if (playing) " · 已暂停" else "",
+                                fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                        if (m.id == vm.playingId) Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                        Box {
+                            IconButton(onClick = { menu = true }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Filled.MoreVert, "更多", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                            }
+                            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                                DropdownMenuItem(text = { Text("立即播放这首", fontSize = 13.sp) }, onClick = {
+                                    menu = false; vm.playFrom(vm.queueItems, i)
+                                })
+                                DropdownMenuItem(text = { Text("上移一格", fontSize = 13.sp) }, onClick = {
+                                    menu = false; vm.queueMove(i, -1)
+                                })
+                                DropdownMenuItem(text = { Text("下移一格", fontSize = 13.sp) }, onClick = {
+                                    menu = false; vm.queueMove(i, 1)
+                                })
+                                DropdownMenuItem(text = { Text("从列表里拿掉（不删文件）", fontSize = 13.sp) }, onClick = {
+                                    menu = false; vm.queueRemove(i)
+                                })
+                            }
+                        }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
                 }
+                item { Spacer(Modifier.height(12.dp)) }
             }
         }
+    }
+
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("清空播放列表？", fontSize = 16.sp) },
+            text = { Text("会停止当前播放并把列表清空（${vm.queueItems.size} 条）。本地文件、收藏、缓存都不会动，文件想删要去本地库左滑删。", fontSize = 12.sp) },
+            confirmButton = {
+                TextButton(onClick = { confirmClear = false; vm.queueClear() }) {
+                    Text("清空", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("取消") } }
+        )
     }
 }
 
@@ -793,7 +892,7 @@ private fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             item { GroupTitle("关于") }
             item {
                 Text(
-                    "求索影音 " + BuildConfig.VERSION_NAME + " · 音视频一体播放器\n双引擎：Media3 ExoPlayer（硬解优先）+ VideoLAN libVLC 3.6.5（开源兜底：AVI/WMV/ASF/RM/RMVB/APE、图形字幕、ExoPlayer 解码失败自动切换）\n视频横屏播放：顶栏「横屏/竖屏」一键切换，锁定传感器横屏（正/反横屏都行），横屏自动隐藏状态栏导航栏，退出播放页恢复跟随系统\n音乐播放：全屏播放页（点底部播放条打开），顺序/列表循环/单曲循环/随机四种播放模式一键切换，音效五档：标准/人声增强/臻享/动感低音/全景环绕（系统均衡器+低音增强+虚拟环绕，VLC 引擎走自带均衡器）\n下载与删除：在线视频只支持在线播放不提供下载，只有开源音乐可下载到本地；离线缓存管理页显示完整存放地址并可逐条删除；本地库只显示本地文件与离线缓存，在线播放记录不再混进本地库；可删条目（音乐、离线缓存、在线记录）都支持左滑出现红色“删除”或点行尾垃圾桶，确认后删除，行内第二、三行显示存放地址/链接；点播放过的在线记录会先按 archive.org 重新解析最新直链，解析失败明确提示原因而不是黑屏\n播放记录与续播：自动记录播放次数、最近播放、播放进度，首页「继续播放」与最近播放排序实时生效；看过的本地/缓存条目下次点播从上次位置接着播（不足 15 秒或离结尾不足 10 秒从头播，在线流不续播）\n其他优化：分类维度补齐「来源」（本地文件/离线缓存/在线开源）；设置里的「只在 Wi-Fi 下缓存」「缓存上限」真正生效（超出按最久未用清理旧缓存）；在线页首次进入自动加载热门开源条目；「我的→收藏」可查看并播放收藏内容；在线条目解析真实时长\n成熟播放器对标增强（1.8.0）：视频手势——左侧竖滑亮度、右侧竖滑音量、横滑快进快退（松手才跳）、双击播放暂停；横屏/竖屏播放中控制层（顶栏+进度条+按钮）3.5 秒无操作自动隐藏，点画面唤出；画面比例适应/铺满/裁剪三档；智能跳过片头片尾——不再按固定 15 秒/最后 10 秒瞎切，播放页点「设片头」「设片尾」记住本片并写入同文件夹剧集共用，没设过标记不自动跳，播到片头/片尾标记自动跳并提示；点底部迷你播放条/视频小窗可恢复视频播放（视频已播完则从当前条重播）；音乐/视频通用 A-B 复读（关→设A→设B循环）与睡眠定时（15/30/45/60/90 分钟倒计时、播完当前首再停）；音乐页加倍速 0.5x~2x；启动不再每次自动扫描（首次装好扫一遍，之后手动点「扫描本地」或「本地媒体」刷新），扫描提示不再盖在视频上\n1.8.1~1.8.4 修复：视频播放中保持屏幕常亮不自动锁屏（暂停/退出即恢复系统息屏）；画面比例默认按方向和视频画幅自动定——竖屏一律「适应」完整显示不裁局部；横屏看横向画幅视频默认「铺满」填满屏幕不留黑边且不裁切不遮字幕，竖屏短视频横看用「适应」不放大裁剪；顶栏「比例·…」可手动切适应/铺满/裁剪；切到其他软件或回桌面时正在播放的视频自动暂停（音乐仍可后台播放）；修复播放列表自动连播切到下一首后底部播放条/播放页歌名不跟着切的问题（同步更新当前曲目标题、类型与片头片尾标记）；修复单曲循环模式下点「下一个/上一个」不换歌的问题（手动切歌不受循环模式限制，播超 3 秒点上一个是回本首开头）；VLC 引擎开播时清空上一部 Exo 视频的画幅记录，避免默认比例判断用错数据；关于页版本号同步显示当前版本\n1.8.6 改进（在线源看不出是什么）：在线条目改成带封面的卡片——左侧 Internet Archive 官方缩略图（加载失败自动退回类型图标），标题下面新增一行中文小字「年份 · 中文类型 · 时长 · 作者」，再下面两行简介预览（没简介就写明「没有简介，点开就是原片」）；英文主题词用离线词表翻成中文（恐怖/默片/黑色电影/新闻纪录片/爵士/乡村/广播…约 80 个词，含包含匹配取最长，比如 Film Noir 不会误标成默片），不做联网翻译——实测 MyMemory 当日额度 429、Google 翻译接口连不通，硬挂上去只会变成「点了没反应」；「在线」页标签改成「老电影·纪录片」「老唱片·广播」，并写明这是公共领域老片库不是当下新剧。\n1.8.5 修复（手机端点「检查更新」毫无反应）：根因两条——① 版本清单的 jsDelivr 镜像用了 @main 路径，命中它的分支级长缓存，实测返回 1.1.0/1.6.0 这类旧清单，GitHub raw 在手机侧不通时就被旧清单判成「已是最新」；② 四个源是 for 循环串行请求，每源 4 秒连接 + 6 秒读取，最坏要 40 秒才有结果，而提示只有 2.6 秒 toast，点完之后界面几十秒没有任何变化。现在：六个源并行查（GitHub raw + jsDelivr 三节点 + gh-proxy + ghproxy.net，jsDelivr 全部改不带 @main 的路径），最坏约 6 秒出结果；「我的」页检查更新行与设置页更新分组常驻显示状态（检查中转圈 / 已是最新 / 发现新版本 / 失败），查完自动弹出六源明细（每源成败、返回版本、耗时、错误），失败时多一个「浏览器打开」直接跳发布页手动下载；读完的清单若还比本机旧，明确提示「镜像缓存未刷新」而不是假装已是最新；轻量配置 web.json 的镜像地址同样去掉 @main。另外修掉安装包残留：更新下载的 APK 原来每版一个存在 App 私有缓存里永不删除，装几次就白占几百 MB，现在每次启动自动清空该目录、下载新版前也先清掉别版残留（只清 App 自己的缓存，系统「下载」目录里手动下的文件不动）。\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json 六源并行取最高版；完整包断点续传 + 大小/SHA-256 校验；轻量更新 web.json：侧车 web.json.sha256 逐文件校验大小与 SHA-256、版本三条件（清单版本≥最新包 / 基线=当前内容版本 / 满足 minAppVersion）判定、只留上一版、appReady 握手 10 秒未就绪自动回滚到上一版、APK 升级后旧覆盖层自动作废；握手成功后片头片尾/默认播放模式/默认倍速/分类维度顺序/在线源地址真正生效；启动自查 + 每 6 小时定时自查。",
+                    "求索影音 " + BuildConfig.VERSION_NAME + " · 音视频一体播放器\n双引擎：Media3 ExoPlayer（硬解优先）+ VideoLAN libVLC 3.6.5（开源兜底：AVI/WMV/ASF/RM/RMVB/APE、图形字幕、ExoPlayer 解码失败自动切换）\n视频横屏播放：顶栏「横屏/竖屏」一键切换，锁定传感器横屏（正/反横屏都行），横屏自动隐藏状态栏导航栏，退出播放页恢复跟随系统\n音乐播放：全屏播放页（点底部播放条打开），顺序/列表循环/单曲循环/随机四种播放模式一键切换，音效五档：标准/人声增强/臻享/动感低音/全景环绕（系统均衡器+低音增强+虚拟环绕，VLC 引擎走自带均衡器）\n下载与删除：在线视频只支持在线播放不提供下载，只有开源音乐可下载到本地；离线缓存管理页显示完整存放地址并可逐条删除；本地库只显示本地文件与离线缓存，在线播放记录不再混进本地库；可删条目（音乐、离线缓存、在线记录）都支持左滑出现红色“删除”或点行尾垃圾桶，确认后删除，行内第二、三行显示存放地址/链接；点播放过的在线记录会先按 archive.org 重新解析最新直链，解析失败明确提示原因而不是黑屏\n播放记录与续播：自动记录播放次数、最近播放、播放进度，首页「继续播放」与最近播放排序实时生效；看过的本地/缓存条目下次点播从上次位置接着播（不足 15 秒或离结尾不足 10 秒从头播，在线流不续播）\n其他优化：分类维度补齐「来源」（本地文件/离线缓存/在线开源）；设置里的「只在 Wi-Fi 下缓存」「缓存上限」真正生效（超出按最久未用清理旧缓存）；在线页首次进入自动加载热门开源条目；「我的→收藏」可查看并播放收藏内容；在线条目解析真实时长\n成熟播放器对标增强（1.8.0）：视频手势——左侧竖滑亮度、右侧竖滑音量、横滑快进快退（松手才跳）、双击播放暂停；横屏/竖屏播放中控制层（顶栏+进度条+按钮）3.5 秒无操作自动隐藏，点画面唤出；画面比例适应/铺满/裁剪三档；智能跳过片头片尾——不再按固定 15 秒/最后 10 秒瞎切，播放页点「设片头」「设片尾」记住本片并写入同文件夹剧集共用，没设过标记不自动跳，播到片头/片尾标记自动跳并提示；点底部迷你播放条/视频小窗可恢复视频播放（视频已播完则从当前条重播）；音乐/视频通用 A-B 复读（关→设A→设B循环）与睡眠定时（15/30/45/60/90 分钟倒计时、播完当前首再停）；音乐页加倍速 0.5x~2x；启动不再每次自动扫描（首次装好扫一遍，之后手动点「扫描本地」或「本地媒体」刷新），扫描提示不再盖在视频上\n1.8.1~1.8.4 修复：视频播放中保持屏幕常亮不自动锁屏（暂停/退出即恢复系统息屏）；画面比例默认按方向和视频画幅自动定——竖屏一律「适应」完整显示不裁局部；横屏看横向画幅视频默认「铺满」填满屏幕不留黑边且不裁切不遮字幕，竖屏短视频横看用「适应」不放大裁剪；顶栏「比例·…」可手动切适应/铺满/裁剪；切到其他软件或回桌面时正在播放的视频自动暂停（音乐仍可后台播放）；修复播放列表自动连播切到下一首后底部播放条/播放页歌名不跟着切的问题（同步更新当前曲目标题、类型与片头片尾标记）；修复单曲循环模式下点「下一个/上一个」不换歌的问题（手动切歌不受循环模式限制，播超 3 秒点上一个是回本首开头）；VLC 引擎开播时清空上一部 Exo 视频的画幅记录，避免默认比例判断用错数据；关于页版本号同步显示当前版本\n1.8.6 改进（在线源看不出是什么）：在线条目改成带封面的卡片——左侧 Internet Archive 官方缩略图（加载失败自动退回类型图标），标题下面新增一行中文小字「年份 · 中文类型 · 时长 · 作者」，再下面两行简介预览（没简介就写明「没有简介，点开就是原片」）；英文主题词用离线词表翻成中文（恐怖/默片/黑色电影/新闻纪录片/爵士/乡村/广播…约 80 个词，含包含匹配取最长，比如 Film Noir 不会误标成默片），不做联网翻译——实测 MyMemory 当日额度 429、Google 翻译接口连不通，硬挂上去只会变成「点了没反应」；「在线」页标签改成「老电影·纪录片」「老唱片·广播」，并写明这是公共领域老片库不是当下新剧。\n1.8.7 改进（播放列表）：底部「队列」改名为「播放列表」，并且真的能用了——顶部显示总条数与总时长、正在播第几条，进页面自动定位到正在播放的那一首，右侧「定位播放中」随时跳回；每条右边 ⋮ 可「立即播放这首」「上移一格」「下移一格」「从列表里拿掉（不删文件）」；右上「清空」带确认，会停播并清空列表，本地文件、收藏、缓存一律不动；正在播放的那首用主色高亮，并显示「正在播放/已暂停」。改列表时 ExoPlayer 的播放列表同步换位或删项，不会出现「列表里没了、声音还在响」；VLC 兼容引擎下改动从下一首起按新顺序生效。\n1.8.5 修复（手机端点「检查更新」毫无反应）：根因两条——① 版本清单的 jsDelivr 镜像用了 @main 路径，命中它的分支级长缓存，实测返回 1.1.0/1.6.0 这类旧清单，GitHub raw 在手机侧不通时就被旧清单判成「已是最新」；② 四个源是 for 循环串行请求，每源 4 秒连接 + 6 秒读取，最坏要 40 秒才有结果，而提示只有 2.6 秒 toast，点完之后界面几十秒没有任何变化。现在：六个源并行查（GitHub raw + jsDelivr 三节点 + gh-proxy + ghproxy.net，jsDelivr 全部改不带 @main 的路径），最坏约 6 秒出结果；「我的」页检查更新行与设置页更新分组常驻显示状态（检查中转圈 / 已是最新 / 发现新版本 / 失败），查完自动弹出六源明细（每源成败、返回版本、耗时、错误），失败时多一个「浏览器打开」直接跳发布页手动下载；读完的清单若还比本机旧，明确提示「镜像缓存未刷新」而不是假装已是最新；轻量配置 web.json 的镜像地址同样去掉 @main。另外修掉安装包残留：更新下载的 APK 原来每版一个存在 App 私有缓存里永不删除，装几次就白占几百 MB，现在每次启动自动清空该目录、下载新版前也先清掉别版残留（只清 App 自己的缓存，系统「下载」目录里手动下的文件不动）。\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json 六源并行取最高版；完整包断点续传 + 大小/SHA-256 校验；轻量更新 web.json：侧车 web.json.sha256 逐文件校验大小与 SHA-256、版本三条件（清单版本≥最新包 / 基线=当前内容版本 / 满足 minAppVersion）判定、只留上一版、appReady 握手 10 秒未就绪自动回滚到上一版、APK 升级后旧覆盖层自动作废；握手成功后片头片尾/默认播放模式/默认倍速/分类维度顺序/在线源地址真正生效；启动自查 + 每 6 小时定时自查。",
                     fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)
                 )
             }

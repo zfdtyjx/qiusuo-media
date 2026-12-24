@@ -338,6 +338,36 @@ public class MediaDomainPolicyTest {
         check("简介预览：去标签折叠空白并截断", "abcdefghij…".equals(MediaTagPolicy.preview("<p>abcdefghij</p>klmnop", 10))
                 && "".equals(MediaTagPolicy.preview("   ", 10)));
 
+        System.out.println("== QueueEditPolicy: 播放列表可编辑 ==");
+        check("上移下移边界：首条不能上移、末条不能下移，越界索引不合法",
+                QueueEditPolicy.moveTarget(5, 0, -1) == QueueEditPolicy.NONE
+                        && QueueEditPolicy.moveTarget(5, 4, 1) == QueueEditPolicy.NONE
+                        && QueueEditPolicy.moveTarget(5, 2, -1) == 1
+                        && QueueEditPolicy.moveTarget(5, 2, 1) == 3
+                        && QueueEditPolicy.moveTarget(0, 0, 1) == QueueEditPolicy.NONE
+                        && QueueEditPolicy.moveTarget(5, 9, 1) == QueueEditPolicy.NONE);
+        check("移除判断：空队列/负索引/越界都不能动", !QueueEditPolicy.canEdit(0, 0)
+                && !QueueEditPolicy.canEdit(3, -1) && !QueueEditPolicy.canEdit(3, 3)
+                && QueueEditPolicy.canEdit(3, 2));
+        check("移除后当前项位置：移除前面的往前挪一位，移除后面的不动",
+                QueueEditPolicy.currentAfterRemove(5, 2, 8) == 4
+                        && QueueEditPolicy.currentAfterRemove(5, 7, 8) == 5
+                        && QueueEditPolicy.currentAfterRemove(0, 4, 8) == 0);
+        check("移除的正是正在播的那首 → 返回 NONE，调用方必须停播",
+                QueueEditPolicy.currentAfterRemove(3, 3, 8) == QueueEditPolicy.NONE
+                        && QueueEditPolicy.currentAfterRemove(2, 2, 3) == QueueEditPolicy.NONE);
+        check("没在播时移除任一条不产生当前项", QueueEditPolicy.currentAfterRemove(QueueEditPolicy.NONE, 0, 5) == QueueEditPolicy.NONE);
+        check("只剩一条时移除后队列空，没有下一首可接",
+                !QueueEditPolicy.hasNextAfterRemove(1) && QueueEditPolicy.hasNextAfterRemove(2));
+        check("清空：空列表不必清", !QueueEditPolicy.canClear(0) && QueueEditPolicy.canClear(1));
+        check("概览文案说人话：空列表/秒/分钟/小时",
+                "列表是空的".equals(QueueEditPolicy.summary(0, 0))
+                        && "共 833 条 · 总时长 30 秒".equals(QueueEditPolicy.summary(833, 30000L))
+                        && "共 3 条 · 总时长 45 分钟".equals(QueueEditPolicy.summary(3, 45 * 60000L))
+                        && "共 2 条 · 总时长 2 小时".equals(QueueEditPolicy.summary(2, 120 * 60000L))
+                        && "共 2 条 · 总时长 3 小时 5 分".equals(QueueEditPolicy.summary(2, 185 * 60000L))
+                        && "未知".equals(QueueEditPolicy.humanDuration(0)));
+
         System.out.println("== 结果：通过 " + passed + "，失败 " + failed + " ==");
         if (failed > 0) System.exit(1);
     }

@@ -42,6 +42,7 @@ import com.qiusuo.media.domain.MediaClassifyPolicy
 import com.qiusuo.media.domain.MediaDecodePolicy
 import com.qiusuo.media.domain.OnlineRecordPolicy
 import com.qiusuo.media.domain.OverlayReadyPolicy
+import com.qiusuo.media.domain.QueueEditPolicy
 import com.qiusuo.media.domain.ResumePolicy
 import com.qiusuo.media.domain.SleepTimerPolicy
 import com.qiusuo.media.domain.SkipMarkPolicy
@@ -389,6 +390,76 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         return builder.build()
+    }
+
+    // ---------- 播放列表（队列）编辑：队列和引擎列表必须同时改，否则界面显示和实际播放会错位 ----------
+
+    /** 这条在播放列表里排第几（1 起），没有在播返回 0。 */
+    fun queuePositionOfPlaying(): Int {
+        val i = queueItems.indexOfFirst { it.id == playingId }
+        return if (i < 0) 0 else i + 1
+    }
+
+    fun queueTotalMs(): Long = queueItems.sumOf { if (it.durationMs > 0) it.durationMs else 0L }
+
+    /** 上移/下移一格：引擎列表一起换位，正在播的那首不会被打断。 */
+    fun queueMove(index: Int, delta: Int) {
+        val q = queueItems
+        val to = QueueEditPolicy.moveTarget(q.size, index, delta)
+        if (to == QueueEditPolicy.NONE) {
+            toast = when {
+                q.isEmpty() -> "播放列表是空的"
+                delta < 0 -> "已经在最上面了"
+                else -> "已经在最下面了"
+            }
+            return
+        }
+        if (!usingVlc) {
+            val c = controller
+            if (c != null && c.mediaItemCount == q.size) runCatching { c.moveMediaItem(index, to) }
+        }
+        val next = q.toMutableList().also { java.util.Collections.swap(it, index, to) }
+        queueItems = next
+        vlcIndex = next.indexOfFirst { it.id == playingId }.coerceAtLeast(0)
+        toast = "已${if (delta < 0) "上移" else "下移"}到第 ${to + 1} 位"
+    }
+
+    /** 从播放列表移除一条：只从列表里拿掉，不删文件。移的若是正在播的那首，就停下。 */
+    fun queueRemove(index: Int) {
+        val q = queueItems
+        if (!QueueEditPolicy.canEdit(q.size, index)) return
+        val gone = q[index]
+        val cur = q.indexOfFirst { it.id == playingId }
+        val next = q.toMutableList().also { it.removeAt(index) }
+        if (!usingVlc) {
+            val c = controller
+            if (c != null && c.mediaItemCount == q.size) runCatching { c.removeMediaItem(index) }
+        }
+        queueItems = next
+        if (QueueEditPolicy.currentAfterRemove(cur, index, q.size) == QueueEditPolicy.NONE && cur == index) {
+            // 移除的正是当前播放项：必须真停，否则会出现"列表里没了、声音还在响"
+            saveNow()
+            stopPlaybackForDelete()
+            toast = "已移除《${gone.title}》，播放已停止"
+        } else {
+            vlcIndex = next.indexOfFirst { it.id == playingId }.coerceAtLeast(0)
+            toast = if (usingVlc) "已从播放列表移除（兼容引擎，下一首起按新顺序）" else "已从播放列表移除，文件没有删"
+        }
+    }
+
+    /** 清空播放列表：停止播放并清掉引擎列表，本地文件一个不动。 */
+    fun queueClear() {
+        if (!QueueEditPolicy.canClear(queueItems.size)) {
+            toast = "播放列表本来就是空的"
+            return
+        }
+        val n = queueItems.size
+        saveNow()
+        stopPlaybackForDelete()
+        runCatching { controller?.clearMediaItems() }
+        queueItems = emptyList()
+        vlcIndex = 0
+        toast = "已清空播放列表（$n 条），本地文件都还在"
     }
 
     /** 统一入口：按条目的 engine 字段（EXO / VLC）分派到两个引擎，队列锁定点播时的分类排序。 */
