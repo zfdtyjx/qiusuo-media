@@ -41,7 +41,15 @@ data class OnlineTrack(
     val downloads: Long = 0,
     val streamUrl: String = "",
     val ext: String = "mp4",
-    val durationMs: Long = 0
+    val durationMs: Long = 0,
+    /** 简介原文（英文为主）：没有封面时靠它判断"这是什么"。 */
+    val desc: String = "",
+    /** 年份，条目没写就是空。 */
+    val year: String = "",
+    /** 原始主题标签（英文），界面上翻成中文再显示。 */
+    val subjects: List<String> = emptyList(),
+    /** 封面：Internet Archive 自带缩略图服务 /services/img/{identifier}。 */
+    val thumbUrl: String = ""
 )
 
 enum class PlayMode(val label: String) {

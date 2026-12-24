@@ -79,12 +79,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import coil.compose.AsyncImage
 import com.qiusuo.media.AppViewModel
 import com.qiusuo.media.BuildConfig
 import com.qiusuo.media.Prefs
@@ -94,6 +97,7 @@ import com.qiusuo.media.domain.MediaDeletePolicy
 import com.qiusuo.media.domain.OnlineRecordPolicy
 import com.qiusuo.media.domain.ResumePolicy
 import com.qiusuo.media.domain.MediaDecodePolicy
+import com.qiusuo.media.domain.MediaTagPolicy
 import com.qiusuo.media.data.MediaItem
 import com.qiusuo.media.data.PlayMode
 import com.qiusuo.media.data.SortBy
@@ -495,15 +499,15 @@ private fun MediaRowContent(vm: AppViewModel, m: MediaItem, onClick: () -> Unit,
 private fun OnlineScreen(vm: AppViewModel) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(selected = vm.onlineVideo, onClick = { vm.switchOnlineType(true) }, label = { Text("开源视频") })
+            FilterChip(selected = vm.onlineVideo, onClick = { vm.switchOnlineType(true) }, label = { Text("老电影·纪录片") })
             Spacer(Modifier.width(8.dp))
-            FilterChip(selected = !vm.onlineVideo, onClick = { vm.switchOnlineType(false) }, label = { Text("开源音乐") })
+            FilterChip(selected = !vm.onlineVideo, onClick = { vm.switchOnlineType(false) }, label = { Text("老唱片·广播") })
         }
         OutlinedTextField(
             value = vm.onlineQuery,
             onValueChange = { vm.onlineQuery = it },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            placeholder = { Text("搜 Internet Archive 的 CC / 公共领域内容", fontSize = 12.sp) },
+            placeholder = { Text("搜英文字母/单词，如 western、jazz、Chaplin", fontSize = 12.sp) },
             singleLine = true,
             trailingIcon = {
                 TextButton(onClick = { vm.onlineSearch(vm.onlineQuery) }) { Text("搜索") }
@@ -511,7 +515,8 @@ private fun OnlineScreen(vm: AppViewModel) {
         )
         LaunchedEffect(vm.onlineVideo) { vm.ensureOnlineLoaded() }
         Text(
-            "来源：Internet Archive（只保留 licenseurl 含 creativecommons / publicdomain 的条目）· 在线视频只在线播放，只有开源音乐可下载到本地",
+            "这里只有 Internet Archive 的公共领域 / CC 授权老片（1920~1980 年代为主），不是当下新剧；" +
+                "每行显示封面、年份、中文类型、时长和简介，先看明白再点播放。视频只在线看，音乐可下载到本地。",
             fontSize = 10.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
@@ -524,19 +529,60 @@ private fun OnlineScreen(vm: AppViewModel) {
         }
         LazyColumn(Modifier.fillMaxSize()) {
             items(vm.onlineResults) { t ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(t.title, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            (if (t.creator.isBlank()) "未知作者" else t.creator) + " · " + licenseShort(t.license),
-                            fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
+                Row(
+                    Modifier.fillMaxWidth().clickable { vm.playOnline(t) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    // 封面：Archive 自带缩略图服务；没有就画占位，绝不显示空白
+                    Box(
+                        Modifier.size(width = 104.dp, height = 62.dp).clip(RoundedCornerShape(6.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        // 占位图标垫在底层：封面加载失败时露出图标，不会显示成一块空白
+                        Icon(
+                            if (t.video) Icons.Filled.VideoLibrary else Icons.Filled.MusicNote,
+                            null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)
                         )
+                        if (t.thumbUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = t.thumbUrl,
+                                contentDescription = t.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                     }
-                    IconButton(onClick = { vm.playOnline(t) }) { Icon(Icons.Filled.PlayArrow, "播放", tint = MaterialTheme.colorScheme.primary) }
-                    if (t.video) {
-                        Text("仅在线播放", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        IconButton(onClick = { vm.cacheOnline(t) }) { Icon(Icons.Filled.Cloud, "下载到本地") }
+                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                        Text(t.title, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        val meta = MediaTagPolicy.metaLine(t.year, t.subjects, t.durationMs, t.creator)
+                        if (meta.isNotBlank()) {
+                            Text(
+                                meta, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
+                        val preview = MediaTagPolicy.preview(t.desc, 78)
+                        if (preview.isNotBlank()) {
+                            Text(
+                                preview, fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp)
+                            )
+                        } else {
+                            Text(
+                                "没有简介，点开就是原片", fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
+                        Text(licenseShort(t.license), fontSize = 9.sp, color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(top = 2.dp))
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        IconButton(onClick = { vm.playOnline(t) }) { Icon(Icons.Filled.PlayArrow, "播放", tint = MaterialTheme.colorScheme.primary) }
+                        if (!t.video) {
+                            IconButton(onClick = { vm.cacheOnline(t) }) { Icon(Icons.Filled.Cloud, "下载到本地", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
                     }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
@@ -747,7 +793,7 @@ private fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             item { GroupTitle("关于") }
             item {
                 Text(
-                    "求索影音 " + BuildConfig.VERSION_NAME + " · 音视频一体播放器\n双引擎：Media3 ExoPlayer（硬解优先）+ VideoLAN libVLC 3.6.5（开源兜底：AVI/WMV/ASF/RM/RMVB/APE、图形字幕、ExoPlayer 解码失败自动切换）\n视频横屏播放：顶栏「横屏/竖屏」一键切换，锁定传感器横屏（正/反横屏都行），横屏自动隐藏状态栏导航栏，退出播放页恢复跟随系统\n音乐播放：全屏播放页（点底部播放条打开），顺序/列表循环/单曲循环/随机四种播放模式一键切换，音效五档：标准/人声增强/臻享/动感低音/全景环绕（系统均衡器+低音增强+虚拟环绕，VLC 引擎走自带均衡器）\n下载与删除：在线视频只支持在线播放不提供下载，只有开源音乐可下载到本地；离线缓存管理页显示完整存放地址并可逐条删除；本地库只显示本地文件与离线缓存，在线播放记录不再混进本地库；可删条目（音乐、离线缓存、在线记录）都支持左滑出现红色“删除”或点行尾垃圾桶，确认后删除，行内第二、三行显示存放地址/链接；点播放过的在线记录会先按 archive.org 重新解析最新直链，解析失败明确提示原因而不是黑屏\n播放记录与续播：自动记录播放次数、最近播放、播放进度，首页「继续播放」与最近播放排序实时生效；看过的本地/缓存条目下次点播从上次位置接着播（不足 15 秒或离结尾不足 10 秒从头播，在线流不续播）\n其他优化：分类维度补齐「来源」（本地文件/离线缓存/在线开源）；设置里的「只在 Wi-Fi 下缓存」「缓存上限」真正生效（超出按最久未用清理旧缓存）；在线页首次进入自动加载热门开源条目；「我的→收藏」可查看并播放收藏内容；在线条目解析真实时长\n成熟播放器对标增强（1.8.0）：视频手势——左侧竖滑亮度、右侧竖滑音量、横滑快进快退（松手才跳）、双击播放暂停；横屏/竖屏播放中控制层（顶栏+进度条+按钮）3.5 秒无操作自动隐藏，点画面唤出；画面比例适应/铺满/裁剪三档；智能跳过片头片尾——不再按固定 15 秒/最后 10 秒瞎切，播放页点「设片头」「设片尾」记住本片并写入同文件夹剧集共用，没设过标记不自动跳，播到片头/片尾标记自动跳并提示；点底部迷你播放条/视频小窗可恢复视频播放（视频已播完则从当前条重播）；音乐/视频通用 A-B 复读（关→设A→设B循环）与睡眠定时（15/30/45/60/90 分钟倒计时、播完当前首再停）；音乐页加倍速 0.5x~2x；启动不再每次自动扫描（首次装好扫一遍，之后手动点「扫描本地」或「本地媒体」刷新），扫描提示不再盖在视频上\n1.8.1~1.8.4 修复：视频播放中保持屏幕常亮不自动锁屏（暂停/退出即恢复系统息屏）；画面比例默认按方向和视频画幅自动定——竖屏一律「适应」完整显示不裁局部；横屏看横向画幅视频默认「铺满」填满屏幕不留黑边且不裁切不遮字幕，竖屏短视频横看用「适应」不放大裁剪；顶栏「比例·…」可手动切适应/铺满/裁剪；切到其他软件或回桌面时正在播放的视频自动暂停（音乐仍可后台播放）；修复播放列表自动连播切到下一首后底部播放条/播放页歌名不跟着切的问题（同步更新当前曲目标题、类型与片头片尾标记）；修复单曲循环模式下点「下一个/上一个」不换歌的问题（手动切歌不受循环模式限制，播超 3 秒点上一个是回本首开头）；VLC 引擎开播时清空上一部 Exo 视频的画幅记录，避免默认比例判断用错数据；关于页版本号同步显示当前版本\n1.8.5 修复（手机端点「检查更新」毫无反应）：根因两条——① 版本清单的 jsDelivr 镜像用了 @main 路径，命中它的分支级长缓存，实测返回 1.1.0/1.6.0 这类旧清单，GitHub raw 在手机侧不通时就被旧清单判成「已是最新」；② 四个源是 for 循环串行请求，每源 4 秒连接 + 6 秒读取，最坏要 40 秒才有结果，而提示只有 2.6 秒 toast，点完之后界面几十秒没有任何变化。现在：六个源并行查（GitHub raw + jsDelivr 三节点 + gh-proxy + ghproxy.net，jsDelivr 全部改不带 @main 的路径），最坏约 6 秒出结果；「我的」页检查更新行与设置页更新分组常驻显示状态（检查中转圈 / 已是最新 / 发现新版本 / 失败），查完自动弹出六源明细（每源成败、返回版本、耗时、错误），失败时多一个「浏览器打开」直接跳发布页手动下载；读完的清单若还比本机旧，明确提示「镜像缓存未刷新」而不是假装已是最新；轻量配置 web.json 的镜像地址同样去掉 @main。另外修掉安装包残留：更新下载的 APK 原来每版一个存在 App 私有缓存里永不删除，装几次就白占几百 MB，现在每次启动自动清空该目录、下载新版前也先清掉别版残留（只清 App 自己的缓存，系统「下载」目录里手动下的文件不动）。\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json 六源并行取最高版；完整包断点续传 + 大小/SHA-256 校验；轻量更新 web.json：侧车 web.json.sha256 逐文件校验大小与 SHA-256、版本三条件（清单版本≥最新包 / 基线=当前内容版本 / 满足 minAppVersion）判定、只留上一版、appReady 握手 10 秒未就绪自动回滚到上一版、APK 升级后旧覆盖层自动作废；握手成功后片头片尾/默认播放模式/默认倍速/分类维度顺序/在线源地址真正生效；启动自查 + 每 6 小时定时自查。",
+                    "求索影音 " + BuildConfig.VERSION_NAME + " · 音视频一体播放器\n双引擎：Media3 ExoPlayer（硬解优先）+ VideoLAN libVLC 3.6.5（开源兜底：AVI/WMV/ASF/RM/RMVB/APE、图形字幕、ExoPlayer 解码失败自动切换）\n视频横屏播放：顶栏「横屏/竖屏」一键切换，锁定传感器横屏（正/反横屏都行），横屏自动隐藏状态栏导航栏，退出播放页恢复跟随系统\n音乐播放：全屏播放页（点底部播放条打开），顺序/列表循环/单曲循环/随机四种播放模式一键切换，音效五档：标准/人声增强/臻享/动感低音/全景环绕（系统均衡器+低音增强+虚拟环绕，VLC 引擎走自带均衡器）\n下载与删除：在线视频只支持在线播放不提供下载，只有开源音乐可下载到本地；离线缓存管理页显示完整存放地址并可逐条删除；本地库只显示本地文件与离线缓存，在线播放记录不再混进本地库；可删条目（音乐、离线缓存、在线记录）都支持左滑出现红色“删除”或点行尾垃圾桶，确认后删除，行内第二、三行显示存放地址/链接；点播放过的在线记录会先按 archive.org 重新解析最新直链，解析失败明确提示原因而不是黑屏\n播放记录与续播：自动记录播放次数、最近播放、播放进度，首页「继续播放」与最近播放排序实时生效；看过的本地/缓存条目下次点播从上次位置接着播（不足 15 秒或离结尾不足 10 秒从头播，在线流不续播）\n其他优化：分类维度补齐「来源」（本地文件/离线缓存/在线开源）；设置里的「只在 Wi-Fi 下缓存」「缓存上限」真正生效（超出按最久未用清理旧缓存）；在线页首次进入自动加载热门开源条目；「我的→收藏」可查看并播放收藏内容；在线条目解析真实时长\n成熟播放器对标增强（1.8.0）：视频手势——左侧竖滑亮度、右侧竖滑音量、横滑快进快退（松手才跳）、双击播放暂停；横屏/竖屏播放中控制层（顶栏+进度条+按钮）3.5 秒无操作自动隐藏，点画面唤出；画面比例适应/铺满/裁剪三档；智能跳过片头片尾——不再按固定 15 秒/最后 10 秒瞎切，播放页点「设片头」「设片尾」记住本片并写入同文件夹剧集共用，没设过标记不自动跳，播到片头/片尾标记自动跳并提示；点底部迷你播放条/视频小窗可恢复视频播放（视频已播完则从当前条重播）；音乐/视频通用 A-B 复读（关→设A→设B循环）与睡眠定时（15/30/45/60/90 分钟倒计时、播完当前首再停）；音乐页加倍速 0.5x~2x；启动不再每次自动扫描（首次装好扫一遍，之后手动点「扫描本地」或「本地媒体」刷新），扫描提示不再盖在视频上\n1.8.1~1.8.4 修复：视频播放中保持屏幕常亮不自动锁屏（暂停/退出即恢复系统息屏）；画面比例默认按方向和视频画幅自动定——竖屏一律「适应」完整显示不裁局部；横屏看横向画幅视频默认「铺满」填满屏幕不留黑边且不裁切不遮字幕，竖屏短视频横看用「适应」不放大裁剪；顶栏「比例·…」可手动切适应/铺满/裁剪；切到其他软件或回桌面时正在播放的视频自动暂停（音乐仍可后台播放）；修复播放列表自动连播切到下一首后底部播放条/播放页歌名不跟着切的问题（同步更新当前曲目标题、类型与片头片尾标记）；修复单曲循环模式下点「下一个/上一个」不换歌的问题（手动切歌不受循环模式限制，播超 3 秒点上一个是回本首开头）；VLC 引擎开播时清空上一部 Exo 视频的画幅记录，避免默认比例判断用错数据；关于页版本号同步显示当前版本\n1.8.6 改进（在线源看不出是什么）：在线条目改成带封面的卡片——左侧 Internet Archive 官方缩略图（加载失败自动退回类型图标），标题下面新增一行中文小字「年份 · 中文类型 · 时长 · 作者」，再下面两行简介预览（没简介就写明「没有简介，点开就是原片」）；英文主题词用离线词表翻成中文（恐怖/默片/黑色电影/新闻纪录片/爵士/乡村/广播…约 80 个词，含包含匹配取最长，比如 Film Noir 不会误标成默片），不做联网翻译——实测 MyMemory 当日额度 429、Google 翻译接口连不通，硬挂上去只会变成「点了没反应」；「在线」页标签改成「老电影·纪录片」「老唱片·广播」，并写明这是公共领域老片库不是当下新剧。\n1.8.5 修复（手机端点「检查更新」毫无反应）：根因两条——① 版本清单的 jsDelivr 镜像用了 @main 路径，命中它的分支级长缓存，实测返回 1.1.0/1.6.0 这类旧清单，GitHub raw 在手机侧不通时就被旧清单判成「已是最新」；② 四个源是 for 循环串行请求，每源 4 秒连接 + 6 秒读取，最坏要 40 秒才有结果，而提示只有 2.6 秒 toast，点完之后界面几十秒没有任何变化。现在：六个源并行查（GitHub raw + jsDelivr 三节点 + gh-proxy + ghproxy.net，jsDelivr 全部改不带 @main 的路径），最坏约 6 秒出结果；「我的」页检查更新行与设置页更新分组常驻显示状态（检查中转圈 / 已是最新 / 发现新版本 / 失败），查完自动弹出六源明细（每源成败、返回版本、耗时、错误），失败时多一个「浏览器打开」直接跳发布页手动下载；读完的清单若还比本机旧，明确提示「镜像缓存未刷新」而不是假装已是最新；轻量配置 web.json 的镜像地址同样去掉 @main。另外修掉安装包残留：更新下载的 APK 原来每版一个存在 App 私有缓存里永不删除，装几次就白占几百 MB，现在每次启动自动清空该目录、下载新版前也先清掉别版残留（只清 App 自己的缓存，系统「下载」目录里手动下的文件不动）。\n更新链路：GitHub 双仓（源码仓 + 发布仓），版本清单 version.json 六源并行取最高版；完整包断点续传 + 大小/SHA-256 校验；轻量更新 web.json：侧车 web.json.sha256 逐文件校验大小与 SHA-256、版本三条件（清单版本≥最新包 / 基线=当前内容版本 / 满足 minAppVersion）判定、只留上一版、appReady 握手 10 秒未就绪自动回滚到上一版、APK 升级后旧覆盖层自动作废；握手成功后片头片尾/默认播放模式/默认倍速/分类维度顺序/在线源地址真正生效；启动自查 + 每 6 小时定时自查。",
                     fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)
                 )
             }

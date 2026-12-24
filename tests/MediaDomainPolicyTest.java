@@ -316,6 +316,28 @@ public class MediaDomainPolicyTest {
         check("片尾：播到标记点及以后才跳，没标记不跳", SkipMarkPolicy.shouldSkipOutro(540000L, 540000L, 15000L, 600000L) && SkipMarkPolicy.shouldSkipOutro(560000L, 540000L, 15000L, 600000L) && !SkipMarkPolicy.shouldSkipOutro(539000L, 540000L, 15000L, 600000L) && !SkipMarkPolicy.shouldSkipOutro(560000L, 0L, 0L, 600000L));
         check("手动设点合法性：片头≥1秒且离结尾>5秒；片尾须在片头后≥10秒且离结尾>5秒", SkipMarkPolicy.canMarkIntro(1000L, 600000L) && !SkipMarkPolicy.canMarkIntro(500L, 600000L) && !SkipMarkPolicy.canMarkIntro(598000L, 600000L) && SkipMarkPolicy.canMarkOutro(25000L, 15000L, 600000L) && !SkipMarkPolicy.canMarkOutro(20000L, 15000L, 600000L) && !SkipMarkPolicy.canMarkOutro(597000L, 15000L, 600000L));
 
+        System.out.println("== MediaTagPolicy: 在线条目看得懂 ==");
+        check("主题词翻中文：类型/音乐/未知不硬凑", "恐怖".equals(MediaTagPolicy.labelOf("Horror"))
+                && "默片".equals(MediaTagPolicy.labelOf("silent film"))
+                && "新闻纪录片".equals(MediaTagPolicy.labelOf("Newsreel"))
+                && "爵士".equals(MediaTagPolicy.labelOf("Jazz"))
+                && "".equals(MediaTagPolicy.labelOf("zzz-unknown-tag"))
+                && "".equals(MediaTagPolicy.labelOf("")));
+        check("包含匹配取最长：film noir 命中黑色电影而不是默片", "黑色电影".equals(MediaTagPolicy.labelOf("Film Noir"))
+                && "科幻".equals(MediaTagPolicy.labelOf("Science Fiction films")));
+        check("标签去重且限量", MediaTagPolicy.labels(java.util.Arrays.asList("Horror", "horror films", "Comedy", "Drama"), 2).size() == 2
+                && MediaTagPolicy.labels(java.util.Arrays.asList("unknown"), 3).isEmpty());
+        check("时长文案：0 不显示，分钟/小时分档", "".equals(MediaTagPolicy.durationText(0))
+                && "36 分钟".equals(MediaTagPolicy.durationText(36 * 60000L))
+                && "1 小时 36 分".equals(MediaTagPolicy.durationText(96 * 60000L))
+                && "2 小时".equals(MediaTagPolicy.durationText(120 * 60000L)));
+        check("卡片小字：年份·类型·时长·作者，缺项跳过", "1958 · 恐怖 · 1 小时 36 分 · George A. Romero"
+                .equals(MediaTagPolicy.metaLine("1958", java.util.Arrays.asList("Horror"), 96 * 60000L, "George A. Romero"))
+                && "恐怖".equals(MediaTagPolicy.metaLine("", java.util.Arrays.asList("Horror"), 0, ""))
+                && "".equals(MediaTagPolicy.metaLine("", java.util.Collections.emptyList(), 0, "")));
+        check("简介预览：去标签折叠空白并截断", "abcdefghij…".equals(MediaTagPolicy.preview("<p>abcdefghij</p>klmnop", 10))
+                && "".equals(MediaTagPolicy.preview("   ", 10)));
+
         System.out.println("== 结果：通过 " + passed + "，失败 " + failed + " ==");
         if (failed > 0) System.exit(1);
     }

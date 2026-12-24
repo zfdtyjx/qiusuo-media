@@ -42,6 +42,43 @@ object ArchiveOrg {
         }
     }
 
+    /** 条目封面：Internet Archive 官方缩略图服务，不需要 key；没有封面时返回空串由界面画占位。 */
+    private fun thumbOf(id: String): String {
+        val base = searchApi.substringBefore("//").let { scheme -> if (scheme.startsWith("http")) scheme else "https:" } + "//" + searchApi.substringAfter("//").substringBefore("/")
+        return "$base/services/img/$id"
+    }
+
+    /** 字段可能是字符串、数组或对象，统一取第一个非空值。 */
+    private fun firstString(v: Any?): String = when (v) {
+        null -> ""
+        is org.json.JSONArray -> (0 until v.length()).map { v.optString(it) }.firstOrNull { it.isNotBlank() } ?: ""
+        is JSONObject -> v.optString("name").ifBlank { v.toString() }
+        else -> v.toString()
+    }
+
+    private fun stringList(v: Any?): List<String> = when (v) {
+        null -> emptyList()
+        is org.json.JSONArray -> (0 until v.length()).map { v.optString(it).trim() }.filter { it.isNotBlank() }
+        else -> firstString(v).split(",", ";").map { it.trim() }.filter { it.isNotBlank() }
+    }
+
+    /** 条目时长：Archive 的 runtime 有 "1:36:00" / "96:00" / "96 min" 几种写法，统一成毫秒，解析不了返回 0。 */
+    private fun parseRuntime(raw: String): Long {
+        val s = raw.trim().lowercase()
+        if (s.isBlank()) return 0L
+        s.toDoubleOrNull()?.let { return (it * 60_000).toLong() }
+        val digits = s.replace(Regex("[^0-9:]"), "")
+        if (digits.isBlank()) return 0L
+        val parts = digits.split(":").mapNotNull { it.toLongOrNull() }
+        if (parts.isEmpty()) return 0L
+        val sec = when (parts.size) {
+            1 -> parts[0] * 60
+            2 -> parts[0] * 60 + parts[1]
+            else -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+        }
+        return if (sec in 1..86_400) sec * 1000 else 0L
+    }
+
     suspend fun search(query: String, video: Boolean, rows: Int = 30): List<OnlineTrack> = withContext(Dispatchers.IO) {
         val q = buildString {
             if (query.isNotBlank()) append(query.trim()).append(" AND ")
@@ -50,6 +87,7 @@ object ArchiveOrg {
         }
         val url = searchApi.trimEnd('?') + "?q=" + enc(q) +
                 "&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&fl%5B%5D=licenseurl&fl%5B%5D=downloads" +
+                "&fl%5B%5D=description&fl%5B%5D=year&fl%5B%5D=subject&fl%5B%5D=runtime" +
                 "&sort%5B%5D=downloads+desc&rows=$rows&page=1&output=json"
         val json = JSONObject(get(url))
         val docs = json.optJSONObject("response")?.optJSONArray("docs") ?: return@withContext emptyList()
@@ -58,22 +96,14 @@ object ArchiveOrg {
             val d = docs.optJSONObject(i) ?: continue
             val id = d.optString("identifier")
             if (id.isBlank()) continue
-            val creator = when (val c = d.opt("creator")) {
-                null -> ""
-                is org.json.JSONArray -> if (c.length() > 0) c.optString(0) else ""
-                else -> c.toString()
-            }
-            val title = when (val t = d.opt("title")) {
-                null -> id
-                is org.json.JSONArray -> if (t.length() > 0) t.optString(0) else id
-                else -> t.toString()
-            }
-            val license = when (val l = d.opt("licenseurl")) {
-                null -> ""
-                is org.json.JSONArray -> if (l.length() > 0) l.optString(0) else ""
-                else -> l.toString()
-            }
+            val creator = firstString(d.opt("creator"))
+            val title = firstString(d.opt("title")).ifBlank { id }
+            val license = firstString(d.opt("licenseurl"))
             if (!isFreeLicense(license)) continue
+            val desc = firstString(d.opt("description"))
+                .replace(Regex("<[^>]+>"), " ")
+                .replace(Regex("\\s+"), " ")
+                .trim()
             out.add(
                 OnlineTrack(
                     identifier = id,
@@ -81,7 +111,12 @@ object ArchiveOrg {
                     creator = creator,
                     license = license,
                     video = video,
-                    downloads = d.optLong("downloads", 0)
+                    downloads = d.optLong("downloads", 0),
+                    durationMs = parseRuntime(firstString(d.opt("runtime"))),
+                    desc = desc.take(600),
+                    year = firstString(d.opt("year")),
+                    subjects = stringList(d.opt("subject")),
+                    thumbUrl = thumbOf(id)
                 )
             )
         }
