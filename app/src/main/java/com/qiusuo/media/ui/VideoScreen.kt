@@ -66,6 +66,7 @@ import androidx.media3.ui.PlayerView
 import org.videolan.libvlc.util.VLCVideoLayout
 import com.qiusuo.media.AppViewModel
 import com.qiusuo.media.Prefs
+import com.qiusuo.media.data.PlayMode
 import com.qiusuo.media.domain.ABRepeatPolicy
 import com.qiusuo.media.domain.AspectRatioPolicy
 import com.qiusuo.media.domain.ClockFormatPolicy
@@ -450,9 +451,13 @@ fun VideoScreen(vm: AppViewModel) {
             if (!compact) {
                 Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(
-                        "播放列表 ${vm.queueItems.size} 条 · ${vm.playMode.label}",
-                        color = Color(0xFFBDBDBD), fontSize = 10.sp,
-                        modifier = Modifier.clickable { vm.closeVideo() }
+                        // 连播说明要写在播放页上：单曲循环下播完是重播本集，不是 App 不连播，点一下就切走
+                        "播放列表 ${vm.queueItems.size} 条 · " +
+                            if (vm.playMode == PlayMode.LOOP_ONE) "单曲循环（播完重播本集）· 点这切成连播"
+                            else "${vm.playMode.label}（播完自动下一集）· 点这切换",
+                        color = if (vm.playMode == PlayMode.LOOP_ONE) Color(0xFFFFCDD2) else Color(0xFFBDBDBD),
+                        fontSize = 10.sp,
+                        modifier = Modifier.clickable { vm.cyclePlayMode() }
                     )
                     Spacer(Modifier.width(8.dp))
                     Text("外挂字幕自动加载（同名 .srt/.ass/.vtt）", color = Color(0xFF9E9E9E), fontSize = 9.sp)

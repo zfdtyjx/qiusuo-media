@@ -401,6 +401,47 @@ public class MediaDomainPolicyTest {
                         && !UrlSourcePolicy.needsRehydrate("https://cdn.example.com/v.mp4")
                         && !UrlSourcePolicy.needsRehydrate("http://192.168.1.10:8096/v.mp4"));
 
+        System.out.println("== SeriesEpisodePolicy: 同剧按集连播 ==");
+        SeriesEpisodePolicy.Ep e1 = SeriesEpisodePolicy.parse("尚公主 第01集", "电视剧");
+        SeriesEpisodePolicy.Ep e2 = SeriesEpisodePolicy.parse("尚公主 第2集", "电视剧");
+        SeriesEpisodePolicy.Ep e10 = SeriesEpisodePolicy.parse("尚公主 第10集", "电视剧");
+        check("汉字「第N集」认得出剧名和集号",
+                "尚公主".equals(e1.seriesKey) && e1.hasEpisode && e1.episode == 1
+                        && e2.episode == 2 && e10.episode == 10);
+        check("第2集排在第10集前面（按数值不按字符串）",
+                SeriesEpisodePolicy.compare(e2, e10) < 0 && SeriesEpisodePolicy.compare(e10, e2) > 0);
+        check("中文数字集号：第十二集 → 12",
+                SeriesEpisodePolicy.parse("长津湖 第十二集", "x").episode == 12
+                        && SeriesEpisodePolicy.parse("长津湖 第三回", "x").episode == 3);
+        check("S01E02 / EP12 / E12 三种写法都认",
+                SeriesEpisodePolicy.parse("Drama.S01E02.mkv", "x").episode == 2
+                        && SeriesEpisodePolicy.parse("Drama.S01E02.mkv", "x").season == 1
+                        && SeriesEpisodePolicy.parse("尚公主 EP12", "x").episode == 12
+                        && SeriesEpisodePolicy.parse("尚公主 E07", "x").episode == 7);
+        check("结尾裸数字也算集号：尚公主 12 / 尚公主_012",
+                SeriesEpisodePolicy.parse("尚公主 12", "x").episode == 12
+                        && SeriesEpisodePolicy.parse("尚公主_012", "x").episode == 12);
+        check("年份不当集号：尚公主 2024 不算第 2024 集，且跟「尚公主」算同一部",
+                !SeriesEpisodePolicy.parse("尚公主 2024", "x").hasEpisode
+                        && SeriesEpisodePolicy.sameSeries(SeriesEpisodePolicy.parse("尚公主 2024", "x"),
+                        SeriesEpisodePolicy.parse("尚公主 第1集", "x")));
+        check("剧名归一化：空格/全角括号/年份/扩展名都不影响判定",
+                SeriesEpisodePolicy.sameSeries(SeriesEpisodePolicy.parse("尚公主 第1集", "x"),
+                        SeriesEpisodePolicy.parse("尚 公主（2024）.第2集", "x"))
+                        && SeriesEpisodePolicy.sameSeries(SeriesEpisodePolicy.parse("尚公主 第1集", "x"),
+                        SeriesEpisodePolicy.parse("尚公主 1080p 第3集", "x")));
+        check("不同剧不能混在一起连播",
+                !SeriesEpisodePolicy.sameSeries(SeriesEpisodePolicy.parse("尚公主 第1集", "x"),
+                        SeriesEpisodePolicy.parse("长风渡 第1集", "x")));
+        SeriesEpisodePolicy.Ep only = SeriesEpisodePolicy.parse("01", "尚公主");
+        check("标题只有集号时退回用文件夹当剧名",
+                "尚公主".equals(only.seriesKey) && only.episode == 1);
+        check("认不出剧名时不算同一部，宁可不连播也不乱塞",
+                !SeriesEpisodePolicy.sameSeries(SeriesEpisodePolicy.parse("第1集", ""),
+                        SeriesEpisodePolicy.parse("第2集", "")));
+        check("集号提示文案", "第10集".equals(SeriesEpisodePolicy.episodeLabel(e10))
+                && "".equals(SeriesEpisodePolicy.episodeLabel(SeriesEpisodePolicy.parse("尚公主 2024", "x"))));
+
         System.out.println("== AspectRatioPolicy: 手动设过的比例要固定住 ==");
         check("固定档优先：手动设了铺满，横屏窄片、竖屏、尺寸未知都用铺满",
                 AspectRatioPolicy.resolve(AspectRatioPolicy.FILL, true, 0.56f) == AspectRatioPolicy.FILL

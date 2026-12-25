@@ -43,6 +43,7 @@ import com.qiusuo.media.domain.MediaDecodePolicy
 import com.qiusuo.media.domain.OnlineRecordPolicy
 import com.qiusuo.media.domain.OverlayReadyPolicy
 import com.qiusuo.media.domain.QueueEditPolicy
+import com.qiusuo.media.domain.SeriesEpisodePolicy
 import com.qiusuo.media.domain.ResumePolicy
 import com.qiusuo.media.domain.SleepTimerPolicy
 import com.qiusuo.media.domain.SkipMarkPolicy
@@ -465,14 +466,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         toast = "已清空播放列表（$n 条），本地文件都还在"
     }
 
+    /**
+     * 点开的是某部剧里的一集时，把连播顺序换成「同一部剧按集号排」。
+     *
+     * 以前连播就是「列表里的下一条」，而列表按添加时间排，第 1 集的下一集根本不在下一位，
+     * 于是播完跳到别的片子，用户看到的就是「不会自动播下一集」。
+     * 认不出剧名、或同剧只有这一条时，原样返回，不擅自改动用户的列表。
+     */
+    private fun orderForSeries(list: List<MediaItem>, current: MediaItem): List<MediaItem> {
+        val curEp = SeriesEpisodePolicy.parse(current.title, current.folder)
+        if (curEp.seriesKey.isEmpty() || !curEp.hasEpisode) return list
+        val same = list.filter { m ->
+            if (m.kind != current.kind) return@filter false
+            val ep = SeriesEpisodePolicy.parse(m.title, m.folder)
+            ep.hasEpisode && SeriesEpisodePolicy.sameSeries(curEp, ep)
+        }
+        if (same.size < 2) return list
+        return same.sortedWith(Comparator { a, b ->
+            val ea = SeriesEpisodePolicy.parse(a.title, a.folder)
+            val eb = SeriesEpisodePolicy.parse(b.title, b.folder)
+            val c = SeriesEpisodePolicy.compare(ea, eb)
+            if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
+        })
+    }
+
     /** 统一入口：按条目的 engine 字段（EXO / VLC）分派到两个引擎，队列锁定点播时的分类排序。 */
     fun playFrom(list: List<MediaItem>, index: Int) {
         if (list.isEmpty()) return
-        val safeIndex = index.coerceIn(0, list.size - 1)
-        val item = list[safeIndex]
+        val picked = list[index.coerceIn(0, list.size - 1)]
+        // 同一部剧的集按集号顺序连播，不跟着「添加时间」乱跳
+        val ordered = orderForSeries(list, picked)
+        val safeIndex = ordered.indexOfFirst { it.id == picked.id }.let { if (it < 0) 0 else it }
+        val item = ordered[safeIndex]
         // 在线记录：库里存的是当时的直链，可能过期或源站换文件；先重新解析，成功再播，失败给明确原因
         if (item.sourceType == 3 && UrlSourcePolicy.needsRehydrate(item.path)) {
-            queueItems = list
+            queueItems = ordered
             if (item.kind == 2) showVideo = false
             viewModelScope.launch {
                 toast = "正在连接在线源：${item.title}"
@@ -481,7 +509,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     toast = "打不开：在线源解析失败（源站不可达或条目已下架）。可左滑这条记录删除"
                     return@launch
                 }
-                val newList = list.toMutableList().also { it[safeIndex] = fresh }
+                val newList = ordered.toMutableList().also { it[safeIndex] = fresh }
                 queueItems = newList
                 dispatchPlay(newList, safeIndex)
                 if (fresh.kind == 2) showVideo = true
@@ -489,8 +517,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
-        queueItems = list
-        dispatchPlay(list, safeIndex)
+        queueItems = ordered
+        dispatchPlay(ordered, safeIndex)
     }
 
     private fun dispatchPlay(list: List<MediaItem>, index: Int) {
