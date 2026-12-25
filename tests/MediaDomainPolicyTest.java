@@ -401,6 +401,36 @@ public class MediaDomainPolicyTest {
                         && !UrlSourcePolicy.needsRehydrate("https://cdn.example.com/v.mp4")
                         && !UrlSourcePolicy.needsRehydrate("http://192.168.1.10:8096/v.mp4"));
 
+        System.out.println("== AspectRatioPolicy: 手动设过的比例要固定住 ==");
+        check("固定档优先：手动设了铺满，横屏窄片、竖屏、尺寸未知都用铺满",
+                AspectRatioPolicy.resolve(AspectRatioPolicy.FILL, true, 0.56f) == AspectRatioPolicy.FILL
+                        && AspectRatioPolicy.resolve(AspectRatioPolicy.FILL, false, 1.78f) == AspectRatioPolicy.FILL
+                        && AspectRatioPolicy.resolve(AspectRatioPolicy.FILL, true, 0f) == AspectRatioPolicy.FILL);
+        check("没手动设过才走自动：竖屏适应、横屏宽片铺满、横屏窄片适应",
+                AspectRatioPolicy.resolve(AspectRatioPolicy.MANUAL_NONE, false, 1.78f) == AspectRatioPolicy.FIT
+                        && AspectRatioPolicy.resolve(AspectRatioPolicy.MANUAL_NONE, true, 1.78f) == AspectRatioPolicy.FILL
+                        && AspectRatioPolicy.resolve(AspectRatioPolicy.MANUAL_NONE, true, 0.56f) == AspectRatioPolicy.FIT);
+        check("坏值当没设过：-5 / 99 / -1 都回自动",
+                AspectRatioPolicy.clampManual(-5) == AspectRatioPolicy.MANUAL_NONE
+                        && AspectRatioPolicy.clampManual(99) == AspectRatioPolicy.MANUAL_NONE
+                        && AspectRatioPolicy.clampManual(-1) == AspectRatioPolicy.MANUAL_NONE
+                        && AspectRatioPolicy.clampManual(2) == AspectRatioPolicy.ZOOM);
+        check("设置页循环：自动 → 适应 → 铺满 → 裁剪 → 自动",
+                AspectRatioPolicy.nextManual(AspectRatioPolicy.MANUAL_NONE) == AspectRatioPolicy.FIT
+                        && AspectRatioPolicy.nextManual(AspectRatioPolicy.FIT) == AspectRatioPolicy.FILL
+                        && AspectRatioPolicy.nextManual(AspectRatioPolicy.FILL) == AspectRatioPolicy.ZOOM
+                        && AspectRatioPolicy.nextManual(AspectRatioPolicy.ZOOM) == AspectRatioPolicy.MANUAL_NONE);
+        check("设置页文案说人话：认得出「自动」和「固定」",
+                AspectRatioPolicy.manualLabel(AspectRatioPolicy.MANUAL_NONE).startsWith("自动")
+                        && AspectRatioPolicy.manualLabel(AspectRatioPolicy.FILL).startsWith("固定铺满")
+                        && AspectRatioPolicy.manualLabel(AspectRatioPolicy.ZOOM).startsWith("固定裁剪")
+                        && AspectRatioPolicy.manualLabel(AspectRatioPolicy.FIT).startsWith("固定适应"));
+        check("切换提示必须写明已记住",
+                AspectRatioPolicy.cycleToast(AspectRatioPolicy.FILL, false).contains("铺满")
+                        && AspectRatioPolicy.cycleToast(AspectRatioPolicy.FILL, false).contains("已记住")
+                        && !AspectRatioPolicy.cycleToast(AspectRatioPolicy.FILL, false).contains("VLC")
+                        && AspectRatioPolicy.cycleToast(AspectRatioPolicy.FILL, true).contains("VLC"));
+
         System.out.println("== ClockFormatPolicy: 播放页时钟 ==");
         check("24 小时制补零：0 点 5 分 / 23 点 59 分",
                 "00:05".equals(ClockFormatPolicy.format(0, 5))

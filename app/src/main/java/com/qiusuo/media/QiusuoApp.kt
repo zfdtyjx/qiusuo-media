@@ -41,6 +41,7 @@ object Prefs {
     const val KEY_OVERLAY_APK = "overlay_apk_version"
     const val KEY_CATEGORY_PRESET = "category_preset"
     const val KEY_LAST_SCAN = "last_scan_at"
+    const val KEY_ASPECT_MANUAL = "aspect_manual"
 
     fun init(context: Context) {
         sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -78,6 +79,15 @@ object Prefs {
     var autoCheckUpdate: Boolean
         get() = sp.getBoolean(KEY_AUTO_UPDATE, true)
         set(v) = sp.edit().putBoolean(KEY_AUTO_UPDATE, v).apply()
+
+    /**
+     * 用户固定下来的画面比例（0 适应 / 1 铺满 / 2 裁剪，-1 = 没设过按自动）。
+     * 以前这个值只活在播放页的 remember 里，每次进播放页、每次启动都被自动档盖回去，用户调好的铺满白调。
+     */
+    var aspectManual: Int
+        get() = com.qiusuo.media.domain.AspectRatioPolicy.clampManual(sp.getInt(KEY_ASPECT_MANUAL, com.qiusuo.media.domain.AspectRatioPolicy.MANUAL_NONE))
+        set(v) = sp.edit().putInt(KEY_ASPECT_MANUAL, com.qiusuo.media.domain.AspectRatioPolicy.clampManual(v)).apply()
+
 
     var webContentVersion: Int
         get() = sp.getInt(KEY_WEB_VERSION, 0)

@@ -130,14 +130,12 @@ fun VideoScreen(vm: AppViewModel) {
         m.setStreamVolume(AudioManager.STREAM_MUSIC, (VideoGesturePolicy.clamp(v) * max).roundToInt().coerceIn(0, max), 0)
     }
 
-    // 默认画面比例按“方向 + 视频真实画幅”自动定（见 AspectRatioPolicy.defaultMode）：
+    // 画面比例：用户点过「比例·…」或设置里选过，就一律用他固定那一档（存在 Prefs，换片/转屏/重启都不变）；
+    // 从没固定过才按“方向 + 视频真实画幅”自动定（见 AspectRatioPolicy.defaultMode）：
     // 竖屏：适应（完整显示不裁局部）；横屏：横向画幅视频(16:9/4:3)默认铺满（填满屏幕不留黑边、不裁切、不遮字幕），
-    // 竖屏视频(9:16)横看用适应不放大裁剪；「裁剪」保留手动可选。
-    // 转屏或换片后回到自动默认；在本方向里手动点过「比例·…」则不再被自动覆盖。
-    var aspectTouched by remember { mutableStateOf(false) }
-    LaunchedEffect(isLandscape, vm.playingId) { aspectTouched = false }
-    LaunchedEffect(isLandscape, vm.playingId, vm.videoAspect, aspectTouched) {
-        if (!aspectTouched) vm.setAspect(AspectRatioPolicy.defaultMode(isLandscape, vm.videoAspect))
+    // 竖屏视频(9:16)横看用适应不放大裁剪。
+    LaunchedEffect(isLandscape, vm.playingId, vm.videoAspect, vm.aspectManual) {
+        vm.setAspect(AspectRatioPolicy.resolve(vm.aspectManual, isLandscape, vm.videoAspect))
     }
 
     // 播放中 3.5 秒无任何操作（换条/点按钮/拖手势都会 bump tick）→ 自动隐藏顶栏、进度条和底部按钮
@@ -324,7 +322,7 @@ fun VideoScreen(vm: AppViewModel) {
                     color = Color(0xFF9E9E9E), fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
             }
-            TextButton(onClick = { aspectTouched = true; vm.cycleAspect() }) {
+            TextButton(onClick = { vm.cycleAspect() }) {
                 Text("比例·${AspectRatioPolicy.label(vm.aspectIdx)}", color = Color.White, fontSize = 11.sp)
             }
             TextButton(onClick = {

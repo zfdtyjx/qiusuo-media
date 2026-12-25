@@ -824,16 +824,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 直接指定画面比例档位（横屏进入时默认切到「裁剪」铺满全屏用）。 */
+    /** 直接指定画面比例档位（只改本次显示，不写设置；写设置走 setAspectManual）。 */
     fun setAspect(idx: Int) {
         aspectIdx = idx.coerceIn(0, AspectRatioPolicy.COUNT - 1)
     }
 
-    /** 画面比例切档：适应 → 铺满 → 裁剪 → 适应。 */
+    /** 用户固定下来的画面比例（-1 自动 / 0 适应 / 1 铺满 / 2 裁剪）；跟随 Prefs，重启仍在。 */
+    var aspectManual by mutableStateOf(Prefs.aspectManual)
+
+    /**
+     * 固定画面比例：写内存 + 写 Prefs + 立刻生效。
+     * 传 AspectRatioPolicy.MANUAL_NONE 就是恢复自动。
+     */
+    fun fixAspectManual(idx: Int) {
+        val m = AspectRatioPolicy.clampManual(idx)
+        aspectManual = m
+        Prefs.aspectManual = m
+        if (m != AspectRatioPolicy.MANUAL_NONE) setAspect(m)
+        notify(if (m == AspectRatioPolicy.MANUAL_NONE) "画面比例已恢复自动" else "画面比例已固定：${AspectRatioPolicy.label(m)}")
+    }
+
+    /** 点「比例·…」：切到下一档并固定下来，以后启动、换片、转屏都用这一档。 */
     fun cycleAspect() {
-        aspectIdx = AspectRatioPolicy.next(aspectIdx)
-        if (usingVlc) toast = "画面比例 ${AspectRatioPolicy.label(aspectIdx)}（VLC 引擎按原比例显示，切 ExoPlayer 生效）"
-        else toast = "画面比例：${AspectRatioPolicy.label(aspectIdx)}"
+        val nextIdx = AspectRatioPolicy.next(aspectIdx)
+        aspectManual = nextIdx
+        Prefs.aspectManual = nextIdx
+        aspectIdx = nextIdx
+        toast = AspectRatioPolicy.cycleToast(nextIdx, usingVlc)
     }
 
     /** 睡眠定时：min>0 到点暂停；min=0 关闭。 */
