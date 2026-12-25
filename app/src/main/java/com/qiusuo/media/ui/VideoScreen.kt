@@ -68,8 +68,10 @@ import com.qiusuo.media.AppViewModel
 import com.qiusuo.media.Prefs
 import com.qiusuo.media.domain.ABRepeatPolicy
 import com.qiusuo.media.domain.AspectRatioPolicy
+import com.qiusuo.media.domain.ClockFormatPolicy
 import com.qiusuo.media.domain.ScreenOrientationPolicy
 import com.qiusuo.media.domain.VideoGesturePolicy
+import java.util.Calendar
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -94,6 +96,8 @@ fun VideoScreen(vm: AppViewModel) {
     // 控制层自动隐藏（对标 VLC/MX Player）：播放中 3.5 秒无操作自动收起，点画面再唤出；暂停时常显
     var controlsVisible by remember { mutableStateOf(true) }
     var tick by remember { mutableIntStateOf(0) }
+    // 顶栏时钟：横屏全屏时状态栏是隐藏的，点画面唤出控制层就能看到现在几点，不用退出播放
+    val clockText = rememberClockLabel(controlsVisible)
     val dur = if (vm.duration > 0) vm.duration else 1L
 
     val context = LocalContext.current
@@ -334,6 +338,18 @@ fun VideoScreen(vm: AppViewModel) {
             }
             TextButton(onClick = { Prefs.skipEnabled = !Prefs.skipEnabled }) {
                 Text(if (Prefs.skipEnabled) "跳过开" else "跳过关", color = Color(0xFFFFCDD2), fontSize = 11.sp)
+            }
+            // 当前时间：点一下画面唤出控制层就能看到，横屏全屏（状态栏隐藏）时尤其有用
+            Surface(
+                color = Color(0x66000000), shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.padding(start = 4.dp, end = 2.dp)
+            ) {
+                Text(
+                    clockText, color = Color.White,
+                    fontSize = if (compact) 13.sp else 15.sp,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
             }
         }
 

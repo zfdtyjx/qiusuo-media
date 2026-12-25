@@ -401,6 +401,26 @@ public class MediaDomainPolicyTest {
                         && !UrlSourcePolicy.needsRehydrate("https://cdn.example.com/v.mp4")
                         && !UrlSourcePolicy.needsRehydrate("http://192.168.1.10:8096/v.mp4"));
 
+        System.out.println("== ClockFormatPolicy: 播放页时钟 ==");
+        check("24 小时制补零：0 点 5 分 / 23 点 59 分",
+                "00:05".equals(ClockFormatPolicy.format(0, 5))
+                        && "23:59".equals(ClockFormatPolicy.format(23, 59))
+                        && "09:07".equals(ClockFormatPolicy.format(9, 7))
+                        && "12:00".equals(ClockFormatPolicy.format(12, 0)));
+        check("越界值取模成合法时间：24 点 60 分 → 00:00，负数不会出 -1",
+                "00:00".equals(ClockFormatPolicy.format(24, 60))
+                        && "23:59".equals(ClockFormatPolicy.format(-1, -1)));
+        check("刷新间隔对齐整分钟：刚过整分等 60 秒，30 分 30.5 秒等 29.5 秒",
+                ClockFormatPolicy.refreshDelayMs(0, 0) == 60000L
+                        && ClockFormatPolicy.refreshDelayMs(30, 500) == 29500L
+                        && ClockFormatPolicy.refreshDelayMs(45, 0) == 15000L);
+        check("卡在 59 秒 999 毫秒也不空转，下限 200ms",
+                ClockFormatPolicy.refreshDelayMs(59, 999) == 200L
+                        && ClockFormatPolicy.refreshDelayMs(99, 5000) == 200L);
+        check("顶栏文案带「现在」前缀，跟播放进度、倒计时区分开",
+                "现在 14:07".equals(ClockFormatPolicy.label(14, 7))
+                        && "现在 00:00".equals(ClockFormatPolicy.label(0, 0)));
+
         System.out.println("== 结果：通过 " + passed + "，失败 " + failed + " ==");
         if (failed > 0) System.exit(1);
     }
