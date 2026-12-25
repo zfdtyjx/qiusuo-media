@@ -42,6 +42,7 @@ import com.qiusuo.media.domain.MediaClassifyPolicy
 import com.qiusuo.media.domain.MediaDecodePolicy
 import com.qiusuo.media.domain.OnlineRecordPolicy
 import com.qiusuo.media.domain.OverlayReadyPolicy
+import com.qiusuo.media.domain.PlaybackLeavePolicy
 import com.qiusuo.media.domain.QueueEditPolicy
 import com.qiusuo.media.domain.SeriesEpisodePolicy
 import com.qiusuo.media.domain.ResumePolicy
@@ -684,13 +685,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (list[0].kind == 2) showVideo = true
     }
 
-    /** 切到其他软件/回桌面：视频正在播就暂停并保存进度（音乐不在此列，仍可后台继续播放）。 */
-    fun pauseVideoOnBackground() {
-        if (playingKind != 2) return
+    /**
+     * 视频正在播就暂停并保存进度（音乐不在此列，仍可后台继续播放）。
+     * 返回是否真的执行了暂停，调用方据此决定要不要给提示。
+     */
+    fun pauseVideoOnBackground(): Boolean {
+        if (playingKind != 2) return false
         val playing = if (usingVlc) vlc?.isPlaying() == true else controller?.isPlaying == true
-        if (!playing) return
+        if (!playing) return false
         saveNow()
         if (usingVlc) runCatching { vlc?.toggle() } else controller?.pause()
+        return true
     }
 
     fun togglePlay() {
@@ -785,6 +790,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         showVideo = true
+        if (PlaybackLeavePolicy.resumeOnReopen(playingKind)) resumeVideoIfPaused()
     }
 
     fun openNowPlaying() {
@@ -950,7 +956,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun currentItem(): MediaItem? = items.firstOrNull { it.id == playingId }
 
-    fun closeVideo() { showVideo = false; }
+    /**
+     * 退出视频播放页（返回键、左上角关闭、点底部页签）。
+     * 规矩：视频只要离开播放界面就暂停并存进度，不允许退到别的页面还在放；
+     * 音乐不吃这条，音乐退到后台继续听是正常用法。
+     */
+    fun closeVideo() {
+        showVideo = false
+        if (PlaybackLeavePolicy.pauseOnLeave(playingKind) && pauseVideoOnBackground()) {
+            toast = PlaybackLeavePolicy.leaveHint(playingKind)
+        }
+    }
+
+    /** 底部页签切换：切页就停视频（页签本身在播放页之外，用同一规则）。 */
+    fun onTabSwitch() {
+        if (PlaybackLeavePolicy.pauseOnTabSwitch(playingKind)) pauseVideoOnBackground()
+    }
+
+    /** 视频暂停状态下点回播放页/小窗：接着播，不从头上开始。 */
+    private fun resumeVideoIfPaused() {
+        if (playingKind != 2) return
+        if (usingVlc) {
+            if (vlc?.isPlaying() != true) runCatching { vlc?.toggle() }
+        } else {
+            controller?.takeIf { it.playbackState != Player.STATE_ENDED }?.play()
+        }
+    }
 
     private fun startTicker() {
         viewModelScope.launch {

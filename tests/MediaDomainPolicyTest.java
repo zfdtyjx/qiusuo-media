@@ -492,6 +492,21 @@ public class MediaDomainPolicyTest {
                 "现在 14:07".equals(ClockFormatPolicy.label(14, 7))
                         && "现在 00:00".equals(ClockFormatPolicy.label(0, 0)));
 
+        System.out.println("== PlaybackLeavePolicy: 离开播放界面就暂停视频 ==");
+        check("视频离开播放页要暂停，音乐退到后台照放",
+                PlaybackLeavePolicy.pauseOnLeave(2) && !PlaybackLeavePolicy.pauseOnLeave(1));
+        check("切底部页签同规矩：视频停，音乐不停",
+                PlaybackLeavePolicy.pauseOnTabSwitch(2) && !PlaybackLeavePolicy.pauseOnTabSwitch(1));
+        check("点小窗回播放页，视频续播、音乐无需额外动作",
+                PlaybackLeavePolicy.resumeOnReopen(2) && !PlaybackLeavePolicy.resumeOnReopen(1));
+        check("离开提示只给视频，音乐留空不弹",
+                PlaybackLeavePolicy.leaveHint(2).contains("暂停")
+                        && PlaybackLeavePolicy.leaveHint(2).contains("小窗")
+                        && PlaybackLeavePolicy.leaveHint(1).isEmpty());
+        check("未知种类一律不当视频处理，避免误停",
+                !PlaybackLeavePolicy.pauseOnLeave(0) && !PlaybackLeavePolicy.pauseOnLeave(9)
+                        && !PlaybackLeavePolicy.resumeOnReopen(9));
+
         System.out.println("== 结果：通过 " + passed + "，失败 " + failed + " ==");
         if (failed > 0) System.exit(1);
     }
