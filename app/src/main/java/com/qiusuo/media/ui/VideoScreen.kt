@@ -14,6 +14,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,13 +23,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FastForward
-import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.FilterChip
@@ -48,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -369,40 +372,34 @@ fun VideoScreen(vm: AppViewModel) {
                 )
                 Text(fmtDuration(vm.duration), color = Color.White, fontSize = 10.sp)
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { vm.seekTo((vm.position - 10_000).coerceAtLeast(0)) }) {
-                    Icon(Icons.Filled.FastRewind, "-10s", tint = Color.White)
-                }
-                IconButton(onClick = { vm.previous() }) {
-                    Icon(Icons.Filled.SkipPrevious, "上一个", tint = Color.White, modifier = Modifier.size(20.dp))
-                }
-                IconButton(onClick = { vm.togglePlay() }) {
-                    Icon(
-                        if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        "播放/暂停", tint = Color.White, modifier = Modifier.size(34.dp)
+            // 主控与工具分成两块：主控（切集/快退/播放/快进）永远居中，倍速·A-B·定时靠右，
+            // 免得「快进 10 秒」和「下一集」挤在一起点错——两者图标以前都是三角+竖线，几乎分不出。
+            if (compact) {
+                Box(Modifier.fillMaxWidth()) {
+                    PlaybackMainRowFor(vm, dur, Modifier.align(Alignment.Center))
+                    PlaybackToolRowFor(
+                        vm, Modifier.align(Alignment.CenterEnd),
+                        onSpeed = { showSpeed = !showSpeed },
+                        onTimer = { showTimer = !showTimer }
                     )
                 }
-                IconButton(onClick = { vm.seekTo((vm.position + 10_000).coerceAtMost(dur)) }) {
-                    Icon(Icons.Filled.FastForward, "+10s", tint = Color.White)
-                }
-                IconButton(onClick = { vm.next() }) {
-                    Icon(Icons.Filled.SkipNext, "下一个", tint = Color.White)
-                }
-                TextButton(onClick = { showSpeed = !showSpeed }) {
-                    Text(String.format(Locale.US, "%.2fx", vm.speed).trimEnd('0').trimEnd('.'), color = Color.White, fontSize = 12.sp)
-                }
-                TextButton(onClick = { vm.cycleABRepeat() }) {
-                    Text(ABRepeatPolicy.stageLabel(vm.abStage), color = if (vm.abStage != 0) Color(0xFFFFCDD2) else Color.White, fontSize = 11.sp)
-                }
-                TextButton(onClick = { showTimer = !showTimer }) {
-                    Text("定时·${vm.sleepLabel()}", color = Color.White, fontSize = 11.sp)
+            } else {
+                PlaybackMainRowFor(vm, dur, Modifier.fillMaxWidth())
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                    PlaybackToolRowFor(
+                        vm, Modifier,
+                        onSpeed = { showSpeed = !showSpeed },
+                        onTimer = { showTimer = !showTimer }
+                    )
                 }
             }
-            // 智能片头片尾：播到片头结束点「设片头」、播到片尾开始点「设片尾」，同文件夹剧集共用；没设过不自动跳
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { vm.markIntroHere(); tick++ }) { Text("设片头", color = Color(0xFFB3E5FC), fontSize = 11.sp) }
-                TextButton(onClick = { vm.markOutroHere(); tick++ }) { Text("设片尾", color = Color(0xFFB3E5FC), fontSize = 11.sp) }
-                TextButton(onClick = { vm.clearSkipMarksHere(); tick++ }) { Text("清标记", color = Color(0xFFBDBDBD), fontSize = 11.sp) }
+            // 智能片头片尾：播到片头结束点「设片头」、播到片尾开始点「设片尾」，同文件夹剧集共用；没设过不自动跳。
+            // 这组是低频操作，靠左紧凑排，不再铺满整行跟主控抢注意力。
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start, verticalAlignment = Alignment.CenterVertically) {
+                Text("片头片尾", color = Color(0xFF9E9E9E), fontSize = 10.sp, modifier = Modifier.padding(end = 4.dp))
+                TextButton(onClick = { vm.markIntroHere(); tick++ }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("设片头", color = Color(0xFFB3E5FC), fontSize = 11.sp) }
+                TextButton(onClick = { vm.markOutroHere(); tick++ }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("设片尾", color = Color(0xFFB3E5FC), fontSize = 11.sp) }
+                TextButton(onClick = { vm.clearSkipMarksHere(); tick++ }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("清标记", color = Color(0xFFBDBDBD), fontSize = 11.sp) }
                 Text(
                     "当前 片头 ${if (vm.introMarkMs > 0) fmtDuration(vm.introMarkMs) else "未设"} / 片尾 ${if (vm.outroMarkMs > 0) fmtDuration(vm.outroMarkMs) else "未设"}",
                     color = Color(0xFFBDBDBD), fontSize = 10.sp, maxLines = 1
@@ -476,4 +473,57 @@ private fun Context.findActivity(): Activity? {
         c = c.baseContext
     }
     return null
+}
+/**
+ * 播放主控：切集在最外、快进快退在内、播放键居中并加大成圆形底。
+ * 快进快退用 Replay10 / Forward10（图标自带数字 10），跟切集的 Skip 三角+竖线一眼能分开，不会再点错。
+ */
+@Composable
+private fun PlaybackMainRowFor(vm: AppViewModel, dur: Long, modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { vm.previous() }) {
+            Icon(Icons.Filled.SkipPrevious, "上一集", tint = Color(0xFFE0E0E0), modifier = Modifier.size(24.dp))
+        }
+        IconButton(onClick = { vm.seekTo((vm.position - 10_000).coerceAtLeast(0)) }) {
+            Icon(Icons.Filled.Replay10, "后退10秒", tint = Color.White, modifier = Modifier.size(28.dp))
+        }
+        Spacer(Modifier.width(4.dp))
+        Box(
+            Modifier.size(50.dp).clip(CircleShape).background(Color(0x33FFFFFF)).clickable { vm.togglePlay() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                "播放/暂停", tint = Color.White, modifier = Modifier.size(34.dp)
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        IconButton(onClick = { vm.seekTo((vm.position + 10_000).coerceAtMost(dur)) }) {
+            Icon(Icons.Filled.Forward10, "前进10秒", tint = Color.White, modifier = Modifier.size(28.dp))
+        }
+        IconButton(onClick = { vm.next() }) {
+            Icon(Icons.Filled.SkipNext, "下一集", tint = Color(0xFFE0E0E0), modifier = Modifier.size(24.dp))
+        }
+    }
+}
+
+/** 播放工具：倍速 / A-B 复读 / 睡眠定时。横屏贴右、竖屏单独一行，不和切集按钮混在一起。 */
+@Composable
+private fun PlaybackToolRowFor(
+    vm: AppViewModel,
+    modifier: Modifier = Modifier,
+    onSpeed: () -> Unit,
+    onTimer: () -> Unit
+) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = onSpeed, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)) {
+            Text(String.format(Locale.US, "%.2fx", vm.speed).trimEnd('0').trimEnd('.'), color = Color.White, fontSize = 12.sp)
+        }
+        TextButton(onClick = { vm.cycleABRepeat() }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)) {
+            Text(ABRepeatPolicy.stageLabel(vm.abStage), color = if (vm.abStage != 0) Color(0xFFFFCDD2) else Color.White, fontSize = 11.sp)
+        }
+        TextButton(onClick = onTimer, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)) {
+            Text("定时·${vm.sleepLabel()}", color = Color.White, fontSize = 11.sp)
+        }
+    }
 }
