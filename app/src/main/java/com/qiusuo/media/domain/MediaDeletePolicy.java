@@ -21,11 +21,16 @@ public final class MediaDeletePolicy {
     }
 
     /**
-     * App 内允许删除的条目：音乐（本地/缓存/在线记录都行）、离线缓存条目，以及在线播放记录（音乐/视频都算）；
-     * 只有手机本地的视频文件（sourceType=1）不让从 App 里删，请走系统相册/文件管理。
+     * App 内允许删除的条目：音乐和视频都算，不分来源——
+     * 本地文件（content:// / 绝对路径）、离线缓存、在线记录都能在这里删。
+     *
+     * 本地视频以前被挡在外面（只提示去系统相册删），用起来就是「音乐有垃圾桶、视频没有」，
+     * 用户只能自己翻文件管理器。现在放开：动手前一律先弹确认框，
+     * 本地媒体库条目走系统自带删除确认（MediaStore.createDeleteRequest），
+     * 真正删除由系统执行并要用户点同意，App 不会静默删文件。
      */
     public static boolean canDelete(int kind, int sourceType) {
-        return kind == 1 || sourceType == 2 || sourceType == 3;
+        return true;
     }
 
     /**
@@ -44,9 +49,15 @@ public final class MediaDeletePolicy {
         return !tail.isEmpty() && !tail.contains("/");
     }
 
-    /** 删除确认弹窗里的后果提示。 */
+    /** 删除确认弹窗里的后果提示（老签名，按音乐措辞）。 */
     public static String confirmHint(int sourceType) {
-        if (sourceType == 1) return "会从手机存储中删除该音乐文件并在媒体库移除，不可恢复";
+        return confirmHint(sourceType, 1);
+    }
+
+    /** 删除确认弹窗里的后果提示：按来源说清后果，本地条目写明是视频还是音乐。 */
+    public static String confirmHint(int sourceType, int kind) {
+        String what = kind == 2 ? "该视频文件" : "该音乐文件";
+        if (sourceType == 1) return "会从手机存储中删除" + what + "并在媒体库移除，不可恢复";
         if (sourceType == 2) return "会删除已下载到本地的缓存文件并在媒体库移除，不可恢复";
         return "只会移除这条在线播放记录，不会删除任何文件";
     }

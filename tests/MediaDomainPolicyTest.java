@@ -259,10 +259,17 @@ public class MediaDomainPolicyTest {
         check("缓存/绝对路径 → 文件删除", MediaDeletePolicy.modeOf(2, cdir + "/a.mp3") == MediaDeletePolicy.MODE_FILE && MediaDeletePolicy.modeOf(1, "/storage/emulated/0/Music/a.mp3") == MediaDeletePolicy.MODE_FILE);
         check("在线地址/空路径 → 只删记录", MediaDeletePolicy.modeOf(3, "https://archive.org/download/x/a.mp3") == MediaDeletePolicy.MODE_RECORD_ONLY && MediaDeletePolicy.modeOf(3, null) == MediaDeletePolicy.MODE_RECORD_ONLY);
         check("音乐（本地/缓存/在线）都可删", MediaDeletePolicy.canDelete(1, 1) && MediaDeletePolicy.canDelete(1, 2) && MediaDeletePolicy.canDelete(1, 3));
-        check("视频：离线缓存可删、在线记录（误加进库的在线视频）也可删，只有本地视频文件不让删", MediaDeletePolicy.canDelete(2, 2) && MediaDeletePolicy.canDelete(2, 3) && !MediaDeletePolicy.canDelete(2, 1));
+        check("视频也照样能删：本地视频、离线缓存、在线记录都有删除入口", MediaDeletePolicy.canDelete(2, 2) && MediaDeletePolicy.canDelete(2, 3) && MediaDeletePolicy.canDelete(2, 1));
         check("缓存目录下一层文件允许删", MediaDeletePolicy.isSafeCacheFile(cdir, cdir + "/晴天.mp3"));
         check("目录外/带../子目录/目录本身/空 都拒绝", !MediaDeletePolicy.isSafeCacheFile(cdir, "/sdcard/晴天.mp3") && !MediaDeletePolicy.isSafeCacheFile(cdir, cdir + "/../x.mp3") && !MediaDeletePolicy.isSafeCacheFile(cdir, cdir + "/sub/a.mp3") && !MediaDeletePolicy.isSafeCacheFile(cdir, cdir) && !MediaDeletePolicy.isSafeCacheFile(cdir, ""));
         check("确认提示：本地/缓存/在线分别说明后果", MediaDeletePolicy.confirmHint(1).contains("手机存储") && MediaDeletePolicy.confirmHint(2).contains("缓存文件") && MediaDeletePolicy.confirmHint(3).contains("不会删除任何文件"));
+        check("删视频的确认提示写「视频文件」，不串成音乐",
+                MediaDeletePolicy.confirmHint(1, 2).contains("视频文件")
+                        && !MediaDeletePolicy.confirmHint(1, 2).contains("音乐")
+                        && MediaDeletePolicy.confirmHint(1, 1).contains("音乐文件"));
+        check("不分种类都能删（音乐/视频、本地/缓存/在线全放开）",
+                MediaDeletePolicy.canDelete(1, 1) && MediaDeletePolicy.canDelete(1, 2) && MediaDeletePolicy.canDelete(1, 3)
+                        && MediaDeletePolicy.canDelete(2, 1) && MediaDeletePolicy.canDelete(2, 2) && MediaDeletePolicy.canDelete(2, 3));
 
         System.out.println("== OnlineRecordPolicy: 在线记录规则 ==");
         check("http/https 才算在线路径，本地路径/空不算", OnlineRecordPolicy.isOnlinePath("https://archive.org/download/x/a.mp4") && OnlineRecordPolicy.isOnlinePath("http://e.com/a.mp3") && !OnlineRecordPolicy.isOnlinePath("/storage/emulated/0/a.mp4") && !OnlineRecordPolicy.isOnlinePath("content://media/external/video/1") && !OnlineRecordPolicy.isOnlinePath(null));

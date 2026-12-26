@@ -1422,10 +1422,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cachedTotalBytes(): Long = cachedItems().sumOf { it.size }
 
-    /** 点删除按钮：先挂起，由 UI 弹确认框。 */
+    /** 点删除按钮：先挂起，由 UI 弹确认框。本地视频也走这条路，真删由系统弹窗确认。 */
     fun askDelete(item: MediaItem) {
         if (!MediaDeletePolicy.canDelete(item.kind, item.sourceType)) {
-            toast = "本地视频文件请在系统相册/文件管理里删；在线记录、离线缓存、音乐都可以在这里删"
+            toast = "这条不能从 App 里删"
             return
         }
         pendingDelete = item
