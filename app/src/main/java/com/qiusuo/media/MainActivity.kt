@@ -1,6 +1,7 @@
 package com.qiusuo.media
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -35,6 +36,22 @@ class MainActivity : ComponentActivity() {
                 AppRoot(vm)
             }
         }
+        handleOpenFromNotification(intent)
+    }
+
+    /**
+     * singleTask 下从通知、锁屏、华为/荣耀媒体卡片或状态栏胶囊点进来时只走 onNewIntent，
+     * 不处理就会停在原来那一页，看起来就是「点了没反应」。这里统一回到正在播放的界面。
+     */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOpenFromNotification(intent)
+    }
+
+    private fun handleOpenFromNotification(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_PLAYER, false) != true) return
+        runCatching { vm.reopenCurrent() }
     }
 
     override fun onStop() {
@@ -61,5 +78,10 @@ class MainActivity : ComponentActivity() {
             perms.add(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
         permLauncher.launch(perms.toTypedArray())
+    }
+
+    companion object {
+        /** 通知/系统媒体卡片点进来时带这个 extra，表示「打开并回到播放页」。 */
+        const val EXTRA_OPEN_PLAYER = "qiusuo.open_player"
     }
 }

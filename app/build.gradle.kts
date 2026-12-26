@@ -14,8 +14,8 @@ android {
         applicationId = "com.qiusuo.media"
         minSdk = 24
         targetSdk = 35
-        versionCode = 25
-        versionName = "1.9.6"
+        versionCode = 26
+        versionName = "1.9.7"
         ndk {
             // 只打 arm64-v8a：libvlc 每个 ABI 的 so 就有 38~43MB，双 ABI 合计约 103MB 超过 GitHub 单文件 100MB 上限；
             // 现在的安卓手机基本都是 arm64。确有 32 位老机需求时，自行加回 "armeabi-v7a" 并改用 GitHub Release 附件分发。

@@ -1,16 +1,22 @@
 package com.qiusuo.media.playback
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
-import com.qiusuo.media.MainActivity
+import androidx.core.app.NotificationCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import com.google.common.collect.ImmutableList
+import com.qiusuo.media.MainActivity
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -21,6 +27,9 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        // 通知（含华为/荣耀桌面的媒体大卡片、状态栏胶囊）整条都点得回到 App，并落在播放页
+        runCatching { setMediaNotificationProvider(QiusuoNotificationProvider(this)) }
+
         val http = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
@@ -38,20 +47,46 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
         playerRef = player
-        // 点通知栏/锁屏那条播放卡片，直接回到求索影音主界面（没有这句的话点了没任何反应）
-        val openApp = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java).apply {
-                action = Intent.ACTION_MAIN
-                addCategory(Intent.CATEGORY_LAUNCHER)
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
         mediaSession = MediaSession.Builder(this, player)
-            .setSessionActivity(openApp)
+            .setSessionActivity(openAppPendingIntent())
             .build()
+    }
+
+    /** 打开 App 并回到正在播放的界面（MainActivity 读这个 extra 后调 reopenCurrent）。 */
+    private fun openAppPendingIntent(): PendingIntent = PendingIntent.getActivity(
+        this,
+        0,
+        Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_MAIN
+            addCategory(Intent.CATEGORY_LAUNCHER)
+            putExtra(MainActivity.EXTRA_OPEN_PLAYER, true)
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        },
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    /**
+     * 兜底：部分系统（华为 HarmonyOS 媒体播控中心、胶囊）不认 MediaSession 的 sessionActivity，
+     * 通知生成时在这里再硬写一次 contentIntent，并额外加一个「回到求索影音」按钮，
+     * 保证从通知栏/锁屏/卡片任何入口点进来都能回 App。
+     */
+    private inner class QiusuoNotificationProvider(ctx: Context) :
+        DefaultMediaNotificationProvider(ctx) {
+
+        override fun addNotificationActions(
+            session: MediaSession,
+            mediaButtons: ImmutableList<CommandButton>,
+            builder: NotificationCompat.Builder,
+            actionFactory: MediaNotification.ActionFactory
+        ): IntArray {
+            runCatching {
+                val open = openAppPendingIntent()
+                builder.setContentIntent(open)
+                builder.setAutoCancel(false)
+                builder.addAction(android.R.drawable.ic_media_play, "回到求索影音", open)
+            }
+            return super.addNotificationActions(session, mediaButtons, builder, actionFactory)
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
