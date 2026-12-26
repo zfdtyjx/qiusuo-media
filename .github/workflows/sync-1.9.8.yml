@@ -1,0 +1,36 @@
+name: sync-1.9.8
+on:
+  push:
+    paths:
+      - '.release/src-source-1.9.8.txt'
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install aria2
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq aria2
+      - name: Download overlay
+        run: |
+          mkdir -p /tmp/s
+          ok=0
+          for URL in $(cat .release/src-source-1.9.8.txt); do
+            rm -f /tmp/s/o.zip
+            if aria2c -x 8 -s 8 -k 1M --max-tries=2 --timeout=60 --connect-timeout=20 --console-log-level=warn -d /tmp/s -o o.zip "$URL"; then
+              if [ "$(stat -c %s /tmp/s/o.zip)" = "9196" ]; then ok=1; break; fi
+            fi
+            sleep 5
+          done
+          [ "$ok" = "1" ]
+          echo "cc4c3aa8955d648bf0a075c9f8cb824aac170fc20abc0e63f64eb0a5ffd0bb6b  /tmp/s/o.zip" | sha256sum -c -
+      - name: Apply and push
+        run: |
+          unzip -oq /tmp/s/o.zip -d .
+          git config user.name "qiusuo-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A
+          git commit -m "sync: 1.9.8 source (player control bar relayout)" || echo "nothing to commit"
+          git push
