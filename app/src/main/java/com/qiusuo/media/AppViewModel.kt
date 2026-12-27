@@ -468,11 +468,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 点开的是某部剧里的一集时，把连播顺序换成「同一部剧按集号排」。
+     * 点开的是某部剧里的一集时，把「同一部剧」的集按集号排到当前这条后面。
      *
      * 以前连播就是「列表里的下一条」，而列表按添加时间排，第 1 集的下一集根本不在下一位，
      * 于是播完跳到别的片子，用户看到的就是「不会自动播下一集」。
-     * 认不出剧名、或同剧只有这一条时，原样返回，不擅自改动用户的列表。
+     *
+     * 注意这里是**重排**，不是把队列截成只剩这部剧：同剧的集整块插到当前条的位置，
+     * 别的片子原相对顺序补在后面，队列总条数不变。以前那版直接把队列换成同剧集，
+     * 用户点完一集再打开播放列表，几百条只剩十几条，看着就像“东西消失了”。
      */
     private fun orderForSeries(list: List<MediaItem>, current: MediaItem): List<MediaItem> {
         val curEp = SeriesEpisodePolicy.parse(current.title, current.folder)
@@ -483,12 +486,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             ep.hasEpisode && SeriesEpisodePolicy.sameSeries(curEp, ep)
         }
         if (same.size < 2) return list
-        return same.sortedWith(Comparator { a, b ->
+        val ordered = same.sortedWith(Comparator { a, b ->
             val ea = SeriesEpisodePolicy.parse(a.title, a.folder)
             val eb = SeriesEpisodePolicy.parse(b.title, b.folder)
             val c = SeriesEpisodePolicy.compare(ea, eb)
             if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
         })
+        val sameIds = ordered.mapTo(HashSet()) { it.id }
+        val rest = list.filter { it.id !in sameIds }
+        // 插回原来的位置：这样队列里“这一部剧”仍然待在用户点它的那个区域，不整体搬到最前面
+        val at = list.indexOfFirst { it.id == current.id }.coerceAtLeast(0)
+        val insertAt = (at - list.take(at).count { it.id in sameIds }).coerceIn(0, rest.size)
+        return rest.toMutableList().also { it.addAll(insertAt, ordered) }
     }
 
     /** 统一入口：按条目的 engine 字段（EXO / VLC）分派到两个引擎，队列锁定点播时的分类排序。 */
