@@ -20,17 +20,17 @@ jobs:
           for URL in $(cat .release/src-source-1.9.9.txt); do
             rm -f /tmp/s/o.zip
             if aria2c -x 8 -s 8 -k 1M --max-tries=2 --timeout=60 --connect-timeout=20 --console-log-level=warn -d /tmp/s -o o.zip "$URL"; then
-              if [ "$(stat -c %s /tmp/s/o.zip)" = "77470" ]; then ok=1; break; fi
+              if [ "$(stat -c %s /tmp/s/o.zip)" = "77768" ]; then ok=1; break; fi
             fi
             sleep 5
           done
           [ "$ok" = "1" ]
-          echo "5f9140119a283a35f2bceb894a5ac0e4dcb499f44df70bd43d9db9f924b5c600  /tmp/s/o.zip" | sha256sum -c -
+          echo "216a54aa9a5be51c216e10d103ae00a1c72f1bfd29a869921b6eec50bea2da7f  /tmp/s/o.zip" | sha256sum -c -
       - name: Apply and push
         run: |
           unzip -oq /tmp/s/o.zip -d .
           git config user.name "qiusuo-bot"
           git config user.email "bot@users.noreply.github.com"
           git add -A
-          git commit -m "sync: 1.9.9 source (brightness memory + series autoplay + queue entry)" || echo "nothing to commit"
+          git commit -m "sync: 1.9.9 source (queue reorder instead of truncation)" || echo "nothing to commit"
           git push
