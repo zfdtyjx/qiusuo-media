@@ -65,7 +65,9 @@ class MainActivity : ComponentActivity() {
         val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
             arrayOf(Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO)
         else arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-        return perms.any { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+        // 以前用 any：只要给了视频权限就不再申请，音频权限没给会导致“歌扫不出来”还没人提示。
+        // 现在少一个就再请求一次（用户拒了就每次启动问一次，直到拒绝且不再询问）。
+        return perms.all { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
     }
 
     private fun requestMediaPermissions() {

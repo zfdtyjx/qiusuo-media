@@ -289,7 +289,7 @@ private fun HomeScreen(vm: AppViewModel, onGoLibrary: () -> Unit, onGoOnline: ()
             item { SectionTitle("继续播放") }
             item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(recents) { m ->
+                    items(recents, key = { it.id }) { m ->
                         ContinueCard(m) { vm.playSingle(m) }
                     }
                 }
@@ -409,7 +409,7 @@ private fun LibraryScreen(vm: AppViewModel) {
             }
         } else {
             LazyColumn(Modifier.fillMaxSize()) {
-                itemsIndexed(list) { index, m ->
+                itemsIndexed(list, key = { _, it -> it.id }) { index, m ->
                     MediaRow(
                         vm = vm,
                         m = m,
@@ -577,7 +577,7 @@ private fun OnlineScreen(vm: AppViewModel) {
             Text(vm.onlineError, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(horizontal = 16.dp))
         }
         LazyColumn(Modifier.fillMaxSize()) {
-            items(vm.onlineResults) { t ->
+            items(vm.onlineResults, key = { it.identifier }) { t ->
                 Row(
                     Modifier.fillMaxWidth().clickable { vm.playOnline(t) }.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.Top
@@ -711,7 +711,7 @@ private fun QueueScreen(vm: AppViewModel, onBack: () -> Unit) {
             }
         } else {
             LazyColumn(Modifier.fillMaxSize(), state = listState) {
-                itemsIndexed(vm.queueItems) { i, m ->
+                itemsIndexed(vm.queueItems, key = { _, it -> it.id }) { i, m ->
                     val playing = m.id == vm.playingId
                     var menu by remember(m.id) { mutableStateOf(false) }
                     Row(
@@ -1213,7 +1213,7 @@ private fun FavoritesScreen(vm: AppViewModel, onBack: () -> Unit) {
             }
         } else {
             LazyColumn(Modifier.fillMaxSize()) {
-                itemsIndexed(list) { index, m ->
+                itemsIndexed(list, key = { _, it -> it.id }) { index, m ->
                     MediaRow(vm, m, onClick = {
                         vm.playFrom(list, index)
                         if (m.kind == 2) vm.showVideo = true

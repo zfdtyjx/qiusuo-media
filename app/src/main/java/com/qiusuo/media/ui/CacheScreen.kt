@@ -97,7 +97,7 @@ fun CacheScreen(vm: AppViewModel, onBack: () -> Unit) {
         } else {
             Spacer(Modifier.height(6.dp))
             LazyColumn(Modifier.fillMaxSize()) {
-                itemsIndexed(list) { index, m ->
+                itemsIndexed(list, key = { _, it -> it.id }) { index, m ->
                     CacheRow(vm, m) { vm.playFrom(list, index) }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
                 }

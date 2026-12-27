@@ -351,10 +351,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleFavorite(item: MediaItem) {
+        // 只回写这一条，并把内存里那条翻过来；以前是改完再 db.all() 全库重读，
+        // 收藏一首歌要把几千条记录重新查一遍、整张列表重排。
+        val now = !item.favorite
+        items = items.map { if (it.id == item.id) it.copy(favorite = now) else it }
+        queueItems = queueItems.map { if (it.id == item.id) it.copy(favorite = now) else it }
         viewModelScope.launch(Dispatchers.IO) {
-            db.setFavorite(item.id, !item.favorite)
-            items = db.all()
+            runCatching { db.setFavorite(item.id, now) }
         }
+        toast = if (now) "已收藏：${item.title}" else "已取消收藏：${item.title}"
     }
 
     fun favorites(kind: Int): List<MediaItem> = items.filter { it.favorite && it.kind == kind }
@@ -1267,12 +1272,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )
         viewModelScope.launch {
             val saved = withContext(Dispatchers.IO) {
-                val exist = db.all().firstOrNull { it.path == url }
+                val exist = db.findByPath(url)
                 if (exist != null) {
                     exist
                 } else {
                     db.upsertAll(listOf(m))
-                    db.all().firstOrNull { it.path == url } ?: m
+                    db.findByPath(url) ?: m
                 }
             }
             refresh()
@@ -1308,7 +1313,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             )
             val saved = withContext(Dispatchers.IO) {
                 db.upsertAll(listOf(m))
-                db.all().firstOrNull { it.path == m.path }
+                db.findByPath(m.path)
             }
             if (saved != null) {
                 refresh()
@@ -1351,23 +1356,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val part = File(dir, "$fileName.part")
                 val started = System.currentTimeMillis()
                 var lastEmit = 0L
-                HttpResumable.fetch(resolved.streamUrl, part, 0, "QiusuoMedia/1.0", object : HttpResumable.Cb {
-                    override fun cancelled(): Boolean = false
-                    override fun progress(got: Long, total: Long, resumedFrom: Long) {
-                        val now = System.currentTimeMillis()
-                        if (!UpdateProgressPolicy.shouldEmit(lastEmit, now, got, total)) return
-                        lastEmit = now
-                        progress = progress?.copy(
-                            permille = UpdateProgressPolicy.permille(got, total),
-                            line = UpdateProgressPolicy.stageLine(
-                                "正在缓存", got, total,
-                                UpdateProgressPolicy.speed(got - resumedFrom, now - started)
-                            )
-                        )
+                // 下载是阻塞 IO（HttpURLConnection）：以前直接在 viewModelScope（主线程）里跑，
+                // 一首歌几十 MB 会把界面卡住、进度也不刷新。这里整体挪到 IO 线程。
+                try {
+                    withContext(Dispatchers.IO) {
+                        HttpResumable.fetch(resolved.streamUrl, part, 0, "QiusuoMedia/1.0", object : HttpResumable.Cb {
+                            override fun cancelled(): Boolean = false
+                            override fun progress(got: Long, total: Long, resumedFrom: Long) {
+                                val now = System.currentTimeMillis()
+                                if (!UpdateProgressPolicy.shouldEmit(lastEmit, now, got, total)) return
+                                lastEmit = now
+                                progress = progress?.copy(
+                                    permille = UpdateProgressPolicy.permille(got, total),
+                                    line = UpdateProgressPolicy.stageLine(
+                                        "正在缓存", got, total,
+                                        UpdateProgressPolicy.speed(got - resumedFrom, now - started)
+                                    )
+                                )
+                            }
+                        })
+                        if (target.exists()) target.delete()
+                        if (!part.renameTo(target)) throw java.io.IOException("缓存文件落盘失败")
                     }
-                })
-                if (target.exists()) target.delete()
-                part.renameTo(target)
+                } catch (e: Exception) {
+                    // 失败不留半截 .part，免得下次续传拿错长度
+                    runCatching { part.delete() }
+                    throw e
+                }
                 val m = MediaItem(
                     kind = if (resolved.video) 2 else 1,
                     sourceType = 2,

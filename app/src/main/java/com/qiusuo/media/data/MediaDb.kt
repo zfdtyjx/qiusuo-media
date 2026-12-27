@@ -52,6 +52,11 @@ class MediaDb(context: Context) : SQLiteOpenHelper(context, "qiusuo_media.db", n
         var changed = 0
         db.beginTransaction()
         try {
+            // 先把已有 path→id 一次读出来，别每条都 SELECT 一次（几千条时省下几千次查询）
+            val existing = HashMap<String, Long>(items.size * 2)
+            db.rawQuery("SELECT id,path FROM media", null).use { c ->
+                while (c.moveToNext()) existing[c.getString(1)] = c.getLong(0)
+            }
             items.forEach { m ->
                 val cv = ContentValues().apply {
                     put("kind", m.kind)
@@ -75,10 +80,8 @@ class MediaDb(context: Context) : SQLiteOpenHelper(context, "qiusuo_media.db", n
                     put("parseStatus", m.parseStatus)
                     put("searchBlob", m.searchBlob)
                 }
-                val existing = db.rawQuery("SELECT id FROM media WHERE path=?", arrayOf(m.path))
-                val exists = existing.moveToFirst()
-                existing.close()
-                if (exists) {
+                val id = existing[m.path]
+                if (id != null) {
                     db.update("media", cv, "path=?", arrayOf(m.path))
                 } else {
                     db.insert("media", null, cv)
@@ -93,6 +96,10 @@ class MediaDb(context: Context) : SQLiteOpenHelper(context, "qiusuo_media.db", n
     }
 
     fun all(): List<MediaItem> = queryWhere(null, null)
+
+    /** 按 path 取单条。以前调用方拿 db.all() 再 firstOrNull{path==…}，等于每次全库读一遍。 */
+    fun findByPath(path: String): MediaItem? =
+        queryWhere("path=?", arrayOf(path), limit = "1").firstOrNull()
 
     fun byKind(kind: Int): List<MediaItem> = queryWhere("kind=?", arrayOf(kind.toString()))
 
@@ -142,15 +149,31 @@ class MediaDb(context: Context) : SQLiteOpenHelper(context, "qiusuo_media.db", n
         runCatching { writableDatabase.execSQL("UPDATE media SET path=? WHERE id=?", arrayOf(path, id)) }
     }
 
-    fun removeMissingLocal(existingPaths: Set<String>) {
+    /**
+     * 清掉已经不在设备上的本地记录。
+     *
+     * 只清 [kinds] 里这几类：扫描时某一路权限没给、或 MediaStore 查询抛了异常，
+     * 那一类的 alive 集合本来就是空的，按老逻辑会把整类记录当“文件没了”全删掉
+     * ——表现就是拒过一次权限，媒体库自己清零。现在只清这次真扫过的类型。
+     */
+    fun removeMissingLocal(existingPaths: Set<String>, kinds: Set<Int> = setOf(1, 2)) {
+        if (kinds.isEmpty()) return
         val db = writableDatabase
-        val c = db.rawQuery("SELECT id, path FROM media WHERE sourceType=1", null)
+        val kindIn = kinds.joinToString(",")
+        val c = db.rawQuery("SELECT id, path FROM media WHERE sourceType=1 AND kind IN ($kindIn)", null)
         val ids = mutableListOf<Long>()
         while (c.moveToNext()) {
             if (!existingPaths.contains(c.getString(1))) ids.add(c.getLong(0))
         }
         c.close()
-        ids.forEach { db.execSQL("DELETE FROM media WHERE id=?", arrayOf(it)) }
+        if (ids.isEmpty()) return
+        db.beginTransaction()
+        try {
+            ids.forEach { db.execSQL("DELETE FROM media WHERE id=?", arrayOf(it)) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun count(kind: Int): Int {
