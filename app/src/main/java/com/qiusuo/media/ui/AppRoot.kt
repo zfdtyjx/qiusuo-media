@@ -137,7 +137,6 @@ fun AppRoot(vm: AppViewModel) {
     BackHandler(enabled = !vm.showVideo && settingsOpen) { settingsOpen = false }
     BackHandler(enabled = !vm.showVideo && !settingsOpen && cacheOpen) { cacheOpen = false }
     BackHandler(enabled = !vm.showVideo && !settingsOpen && !cacheOpen && favOpen) { favOpen = false }
-    BackHandler(enabled = !vm.showVideo && !settingsOpen && !cacheOpen && !favOpen && queueOpen) { queueOpen = false }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -186,6 +185,9 @@ fun AppRoot(vm: AppViewModel) {
     if (vm.showVideo) VideoScreen(vm, onOpenQueue = { queueOpen = true })
     if (vm.nowPlayingOpen && vm.playingKind != 2) MusicScreen(vm)
     if (settingsOpen) SettingsScreen(vm) { settingsOpen = false }
+    // 播放列表是盖在最上层的一层（播放页里也能点开），返回键先关它。
+    // 注册位置放在 VideoScreen 之后，后注册的回调优先，否则在播放页里按返回会直接退出视频。
+    if (queueOpen) BackHandler { queueOpen = false }
     if (queueOpen) QueueScreen(vm) { queueOpen = false }
     if (cacheOpen) CacheScreen(vm) { cacheOpen = false }
     if (favOpen) FavoritesScreen(vm) { favOpen = false }
