@@ -1329,10 +1329,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             toast = CacheDownloadPolicy.denyReason(track.video)
             return
         }
-        if (Prefs.wifiOnlyCache && !isOnWifi()) {
-            toast = "已开启“只在 Wi-Fi 下缓存”，当前不是 Wi-Fi 网络，未开始下载（可在 设置→缓存 里关闭）"
-            return
-        }
         if (cacheBusy) { toast = "已有缓存在进行中"; return }
         cacheBusy = true
         progress = ProgressUi(title = "缓存：${track.title}", line = "正在解析直链…")
@@ -1405,14 +1401,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 cacheBusy = false
             }
         }
-    }
-
-    /** 是否在 Wi-Fi（或有线）网络下；仅 Wi-Fi 缓存开关用。 */
-    private fun isOnWifi(): Boolean {
-        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
-        val n = cm.activeNetwork ?: return true
-        val caps = cm.getNetworkCapabilities(n) ?: return true
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
     /** 缓存上限清理：超出设置上限时按“最久未用”删旧缓存文件（跳过刚下的和正在播的），须在 IO 线程调用。 */

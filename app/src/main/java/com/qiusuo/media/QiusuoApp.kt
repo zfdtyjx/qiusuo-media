@@ -30,7 +30,6 @@ object Prefs {
     const val KEY_OUTRO = "outro_skip_sec"
     const val KEY_SKIP_ENABLED = "skip_enabled"
     const val KEY_PLAY_MODE = "default_play_mode"
-    const val KEY_WIFI_ONLY = "wifi_only_cache"
     const val KEY_CACHE_MAX_MB = "cache_max_mb"
     const val KEY_AUTO_UPDATE = "auto_check_update"
     const val KEY_WEB_VERSION = "web_content_version"
@@ -68,10 +67,6 @@ object Prefs {
     var audioEffect: String
         get() = sp.getString(KEY_AUDIO_EFFECT, "standard") ?: "standard"
         set(v) = sp.edit().putString(KEY_AUDIO_EFFECT, v).apply()
-
-    var wifiOnlyCache: Boolean
-        get() = sp.getBoolean(KEY_WIFI_ONLY, true)
-        set(v) = sp.edit().putBoolean(KEY_WIFI_ONLY, v).apply()
 
     var cacheMaxMb: Int
         get() = sp.getInt(KEY_CACHE_MAX_MB, 8192)
