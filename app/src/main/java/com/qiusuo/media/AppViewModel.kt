@@ -589,6 +589,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             e.setAudioEffect(audioEffect)
             e.play(item.path, item.subtitlePath)
             e.setRate(speed)
+            // VLC 音量是独立的一套，不跟系统媒体流走；开播按系统音量比例设一次，
+            // 否则从 ExoPlayer 切到 VLC 会突然变最大声，用户感觉“下一集音量变了”。
+            e.setVolumePercent(systemVolumePercent())
             val startPos = ResumePolicy.resumePosition(item.sourceType, item.lastPositionMs, item.durationMs)
             if (startPos > 0) {
                 position = startPos
@@ -607,6 +610,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             isPlaying = false
             toast = "VLC 引擎启动失败：${t.message}"
         }
+    }
+
+    /** 系统媒体流当前音量折成 0~100，给 VLC 那套独立音量对齐用。 */
+    private fun systemVolumePercent(): Int {
+        return runCatching {
+            val am = getApplication<Application>().getSystemService(android.content.Context.AUDIO_SERVICE)
+                as? android.media.AudioManager ?: return 100
+            val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            (am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) * 100 / max).coerceIn(0, 100)
+        }.getOrDefault(100)
     }
 
     private fun ensureVlc(): VlcEngine {

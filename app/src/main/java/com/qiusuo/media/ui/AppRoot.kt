@@ -32,6 +32,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
@@ -111,7 +112,9 @@ import com.qiusuo.media.update.Updater
 import kotlinx.coroutines.delay
 import java.util.Locale
 
-private val tabs = listOf("首页", "本地库", "在线", "播放列表", "我的")
+// 主界面只留四个页签：播放列表不再是常驻页签（点开某集就按剧集顺序自动连播，不需要先去看列表），
+// 列表功能保留在「我的 → 播放列表」和播放页底栏那一行。
+private val tabs = listOf("首页", "本地库", "在线", "我的")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,6 +123,7 @@ fun AppRoot(vm: AppViewModel) {
     var settingsOpen by remember { mutableStateOf(false) }
     var cacheOpen by remember { mutableStateOf(false) }
     var favOpen by remember { mutableStateOf(false) }
+    var queueOpen by remember { mutableStateOf(false) }
 
     // 本地音乐（MediaStore content://）删除要系统弹窗确认：拉起系统删除请求，回来再回调
     val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
@@ -133,6 +137,7 @@ fun AppRoot(vm: AppViewModel) {
     BackHandler(enabled = !vm.showVideo && settingsOpen) { settingsOpen = false }
     BackHandler(enabled = !vm.showVideo && !settingsOpen && cacheOpen) { cacheOpen = false }
     BackHandler(enabled = !vm.showVideo && !settingsOpen && !cacheOpen && favOpen) { favOpen = false }
+    BackHandler(enabled = !vm.showVideo && !settingsOpen && !cacheOpen && !favOpen && queueOpen) { queueOpen = false }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -150,7 +155,6 @@ fun AppRoot(vm: AppViewModel) {
                                         0 -> Icons.Filled.Home
                                         1 -> Icons.Filled.VideoLibrary
                                         2 -> Icons.Filled.Public
-                                        3 -> Icons.Filled.QueueMusic
                                         else -> Icons.Filled.Person
                                     },
                                     contentDescription = label
@@ -168,15 +172,21 @@ fun AppRoot(vm: AppViewModel) {
                 0 -> HomeScreen(vm, onGoLibrary = { vm.onTabSwitch(); tab = 1 }, onGoOnline = { vm.onTabSwitch(); tab = 2 }, onOpenCache = { cacheOpen = true })
                 1 -> LibraryScreen(vm)
                 2 -> OnlineScreen(vm)
-                3 -> QueueScreen(vm)
-                else -> MineScreen(vm, onOpenSettings = { settingsOpen = true }, onOpenCache = { cacheOpen = true }, onOpenFavorites = { favOpen = true })
+                else -> MineScreen(
+                    vm,
+                    onOpenSettings = { settingsOpen = true },
+                    onOpenCache = { cacheOpen = true },
+                    onOpenFavorites = { favOpen = true },
+                    onOpenQueue = { queueOpen = true }
+                )
             }
         }
     }
 
-    if (vm.showVideo) VideoScreen(vm)
+    if (vm.showVideo) VideoScreen(vm, onOpenQueue = { queueOpen = true })
     if (vm.nowPlayingOpen && vm.playingKind != 2) MusicScreen(vm)
     if (settingsOpen) SettingsScreen(vm) { settingsOpen = false }
+    if (queueOpen) QueueScreen(vm) { queueOpen = false }
     if (cacheOpen) CacheScreen(vm) { cacheOpen = false }
     if (favOpen) FavoritesScreen(vm) { favOpen = false }
     // 删除确认弹窗（本地音乐/缓存音乐/在线记录，按来源显示不同后果）
@@ -638,7 +648,7 @@ private fun licenseShort(license: String): String {
 // ---------------- 播放列表（原来的“队列”） ----------------
 
 @Composable
-private fun QueueScreen(vm: AppViewModel) {
+private fun QueueScreen(vm: AppViewModel, onBack: () -> Unit) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val cur = vm.queueItems.indexOfFirst { it.id == vm.playingId }
@@ -654,6 +664,9 @@ private fun QueueScreen(vm: AppViewModel) {
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Filled.Close, "返回", modifier = Modifier.size(18.dp))
+            }
             Column(Modifier.weight(1f)) {
                 Text("播放列表", fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text(
@@ -768,7 +781,7 @@ private fun QueueScreen(vm: AppViewModel) {
 // ---------------- 我的 ----------------
 
 @Composable
-private fun MineScreen(vm: AppViewModel, onOpenSettings: () -> Unit, onOpenCache: () -> Unit, onOpenFavorites: () -> Unit) {
+private fun MineScreen(vm: AppViewModel, onOpenSettings: () -> Unit, onOpenCache: () -> Unit, onOpenFavorites: () -> Unit, onOpenQueue: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
@@ -786,6 +799,8 @@ private fun MineScreen(vm: AppViewModel, onOpenSettings: () -> Unit, onOpenCache
                     MenuRow(Icons.Filled.VideoLibrary, "本地媒体", "视频 ${vm.count(2)} 个 · 音乐 ${vm.count(1)} 首", { vm.scan() })
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     MenuRow(Icons.Filled.Favorite, "收藏", "视频 ${vm.favorites(2).size} · 音乐 ${vm.favorites(1).size} · 点击查看并播放", onOpenFavorites)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    MenuRow(Icons.Filled.QueueMusic, "播放列表", "${vm.queueItems.size} 条 · 播放顺序、上移下移、从列表拿掉", onOpenQueue)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     MenuRow(Icons.Filled.Cloud, "离线缓存", "已下载 ${vm.cachedItems().size} 个 · ${com.qiusuo.media.domain.UpdateProgressPolicy.humanSize(vm.cachedTotalBytes())} · 看存放地址、删除", onOpenCache)
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

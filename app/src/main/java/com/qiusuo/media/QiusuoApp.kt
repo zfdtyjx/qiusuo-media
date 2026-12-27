@@ -42,6 +42,7 @@ object Prefs {
     const val KEY_CATEGORY_PRESET = "category_preset"
     const val KEY_LAST_SCAN = "last_scan_at"
     const val KEY_ASPECT_MANUAL = "aspect_manual"
+    const val KEY_PLAYER_BRIGHTNESS = "player_brightness"
 
     fun init(context: Context) {
         sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -87,6 +88,14 @@ object Prefs {
     var aspectManual: Int
         get() = com.qiusuo.media.domain.AspectRatioPolicy.clampManual(sp.getInt(KEY_ASPECT_MANUAL, com.qiusuo.media.domain.AspectRatioPolicy.MANUAL_NONE))
         set(v) = sp.edit().putInt(KEY_ASPECT_MANUAL, com.qiusuo.media.domain.AspectRatioPolicy.clampManual(v)).apply()
+
+    /**
+     * 播放页亮度（-1 = 跟随系统，0.01~1 = 用户自己滑到的值）。
+     * 以前只写在窗口属性上，切下一集、重进播放页就回系统默认，亮度白调。
+     */
+    var playerBrightness: Float
+        get() = com.qiusuo.media.domain.ScreenBrightnessPolicy.clamp(sp.getFloat(KEY_PLAYER_BRIGHTNESS, com.qiusuo.media.domain.ScreenBrightnessPolicy.FOLLOW_SYSTEM))
+        set(v) = sp.edit().putFloat(KEY_PLAYER_BRIGHTNESS, com.qiusuo.media.domain.ScreenBrightnessPolicy.clamp(v)).apply()
 
 
     var webContentVersion: Int

@@ -165,6 +165,14 @@ class VlcEngine(context: Context) {
         runCatching { player?.setRate(rate) }
     }
 
+    /**
+     * VLC 的音量是自己一套（0~100，默认满值），不受系统媒体流音量控制。
+     * 从 ExoPlayer 切过来时会突然变最大声，所以开播时按系统音量比例设一次。
+     */
+    fun setVolumePercent(percent: Int) {
+        runCatching { player?.volume = percent.coerceIn(0, 100) }
+    }
+
     fun stop() {
         stopInternal()
     }

@@ -449,6 +449,20 @@ public class MediaDomainPolicyTest {
         check("集号提示文案", "第10集".equals(SeriesEpisodePolicy.episodeLabel(e10))
                 && "".equals(SeriesEpisodePolicy.episodeLabel(SeriesEpisodePolicy.parse("尚公主 2024", "x"))));
 
+        // 真机报的样例：文件名是「尚公主_第19集_155530」，尾巴那串时间是录制时间戳，每集都不一样。
+        // 以前这串数字被并进剧名，同一部剧每集算出不同 key，连播序列永远凑不出 2 条。
+        SeriesEpisodePolicy.Ep ts18 = SeriesEpisodePolicy.parse("尚公主_第18集_155530", "Movies");
+        SeriesEpisodePolicy.Ep ts19 = SeriesEpisodePolicy.parse("尚公主_第19集_155530", "Movies");
+        SeriesEpisodePolicy.Ep ts20 = SeriesEpisodePolicy.parse("尚公主_第20集_161230", "Movies");
+        check("标题尾部带录制时间戳也认得出是同一部剧",
+                ts19.episode == 19 && ts20.episode == 20
+                        && SeriesEpisodePolicy.sameSeries(ts18, ts19)
+                        && SeriesEpisodePolicy.sameSeries(ts19, ts20));
+        check("带时间戳的集按集号排，不是按文件名截串排",
+                SeriesEpisodePolicy.compare(ts18, ts19) < 0
+                        && SeriesEpisodePolicy.compare(ts19, ts20) < 0
+                        && SeriesEpisodePolicy.compare(ts20, ts18) > 0);
+
         System.out.println("== AspectRatioPolicy: 手动设过的比例要固定住 ==");
         check("固定档优先：手动设了铺满，横屏窄片、竖屏、尺寸未知都用铺满",
                 AspectRatioPolicy.resolve(AspectRatioPolicy.FILL, true, 0.56f) == AspectRatioPolicy.FILL
@@ -513,6 +527,17 @@ public class MediaDomainPolicyTest {
         check("未知种类一律不当视频处理，避免误停",
                 !PlaybackLeavePolicy.pauseOnLeave(0) && !PlaybackLeavePolicy.pauseOnLeave(9)
                         && !PlaybackLeavePolicy.resumeOnReopen(9));
+
+        System.out.println("== ScreenBrightnessPolicy: 亮度记忆 ==");
+        check("没设过是跟随系统", ScreenBrightnessPolicy.clamp(-1f) == ScreenBrightnessPolicy.FOLLOW_SYSTEM
+                && !ScreenBrightnessPolicy.isUserSet(-1f));
+        check("滑到 0 夹到 0.01，不能黑屏拉不回来",
+                ScreenBrightnessPolicy.clamp(0f) == 0.01f && ScreenBrightnessPolicy.fromGesture(-0.3f) == 0.01f);
+        check("超过 1 收到 1", ScreenBrightnessPolicy.clamp(1.6f) == 1f);
+        check("设过的值要重新套到窗口", ScreenBrightnessPolicy.resolveForWindow(0.8f) == 0.8f);
+        check("没设过就交回系统", ScreenBrightnessPolicy.resolveForWindow(-1f) == ScreenBrightnessPolicy.FOLLOW_SYSTEM);
+        check("百分比文案", ScreenBrightnessPolicy.percent(0.8f) == 80
+                && ScreenBrightnessPolicy.percent(-1f) == -1);
 
         System.out.println("== 结果：通过 " + passed + "，失败 " + failed + " ==");
         if (failed > 0) System.exit(1);

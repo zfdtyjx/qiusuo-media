@@ -73,6 +73,7 @@ import com.qiusuo.media.data.PlayMode
 import com.qiusuo.media.domain.ABRepeatPolicy
 import com.qiusuo.media.domain.AspectRatioPolicy
 import com.qiusuo.media.domain.ClockFormatPolicy
+import com.qiusuo.media.domain.ScreenBrightnessPolicy
 import com.qiusuo.media.domain.ScreenOrientationPolicy
 import com.qiusuo.media.domain.VideoGesturePolicy
 import java.util.Calendar
@@ -91,7 +92,7 @@ import kotlin.math.roundToInt
  * 画面比例：适应/铺满/裁剪（ExoPlayer resizeMode）；A-B 复读、睡眠定时与音乐页共用一套 VM 状态。
  */
 @Composable
-fun VideoScreen(vm: AppViewModel) {
+fun VideoScreen(vm: AppViewModel, onOpenQueue: (() -> Unit)? = null) {
     BackHandler { vm.closeVideo() }
     var showSpeed by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
@@ -115,13 +116,23 @@ fun VideoScreen(vm: AppViewModel) {
 
     fun currentBrightness(): Float {
         val b = activity?.window?.attributes?.screenBrightness ?: -1f
-        return if (b < 0f) 0.5f else b
+        if (b >= 0f) return b
+        // 窗口没设过就接上次用户自己那一档，手势从上次的位置继续，不从 50% 重新起
+        val saved = Prefs.playerBrightness
+        return if (ScreenBrightnessPolicy.isUserSet(saved)) saved else 0.5f
     }
-    fun applyBrightness(v: Float) {
+    // 拖动过程中只改窗口，松手才落盘，避免一秒几十次写 SharedPreferences
+    val pendingBrightness = remember { mutableStateOf(ScreenBrightnessPolicy.FOLLOW_SYSTEM) }
+    fun applyBrightnessWindow(v: Float) {
         val w = activity?.window ?: return
         val lp = w.attributes
-        lp.screenBrightness = VideoGesturePolicy.clamp(v).coerceIn(0.01f, 1f)
+        lp.screenBrightness = v
         w.attributes = lp
+    }
+    fun applyBrightness(v: Float) {
+        val fixed = ScreenBrightnessPolicy.fromGesture(v)
+        applyBrightnessWindow(fixed)
+        pendingBrightness.value = fixed
     }
     fun volumeRatio(): Float {
         val m = audioMgr ?: return 0f
@@ -140,6 +151,15 @@ fun VideoScreen(vm: AppViewModel) {
     // 竖屏视频(9:16)横看用适应不放大裁剪。
     LaunchedEffect(isLandscape, vm.playingId, vm.videoAspect, vm.aspectManual) {
         vm.setAspect(AspectRatioPolicy.resolve(vm.aspectManual, isLandscape, vm.videoAspect))
+    }
+
+    // 亮度/画面比例这类“用户自己调过”的东西：进播放页、切下一集、转屏后都要重新套回去，
+    // 否则窗口一换就回系统默认（用户看到的“调最大，下一集又变六十多”就是这个）。
+    LaunchedEffect(vm.playingId, isLandscape) {
+        val saved = Prefs.playerBrightness
+        if (ScreenBrightnessPolicy.isUserSet(saved)) {
+            applyBrightnessWindow(ScreenBrightnessPolicy.resolveForWindow(saved))
+        }
     }
 
     // 播放中 3.5 秒无任何操作（换条/点按钮/拖手势都会 bump tick）→ 自动隐藏顶栏、进度条和底部按钮
@@ -281,6 +301,10 @@ fun VideoScreen(vm: AppViewModel) {
                             if (mode == VideoGesturePolicy.SEEK) {
                                 val target = VideoGesturePolicy.seekTarget(startPos, totalDx, boxSize.width.toFloat(), vm.duration)
                                 vm.seekTo(target)
+                            }
+                            // 亮度松手才落盘：切下一集、下次进播放页还是这一档
+                            if (mode == VideoGesturePolicy.BRIGHTNESS && ScreenBrightnessPolicy.isUserSet(pendingBrightness.value)) {
+                                Prefs.playerBrightness = pendingBrightness.value
                             }
                             hint = ""; mode = 0; totalDx = 0f; totalDy = 0f
                         },
@@ -446,22 +470,52 @@ fun VideoScreen(vm: AppViewModel) {
                 }
             }
             if (!compact) {
-                Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(
-                        // 连播说明要写在播放页上：单曲循环下播完是重播本集，不是 App 不连播，点一下就切走
-                        "播放列表 ${vm.queueItems.size} 条 · " +
-                            if (vm.playMode == PlayMode.LOOP_ONE) "单曲循环（播完重播本集）· 点这切成连播"
-                            else "${vm.playMode.label}（播完自动下一集）· 点这切换",
-                        color = if (vm.playMode == PlayMode.LOOP_ONE) Color(0xFFFFCDD2) else Color(0xFFBDBDBD),
-                        fontSize = 10.sp,
-                        modifier = Modifier.clickable { vm.cyclePlayMode() }
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text("外挂字幕自动加载（同名 .srt/.ass/.vtt）", color = Color(0xFF9E9E9E), fontSize = 9.sp)
+                // 连播方式是两档可切换的小胶囊：默认「自动下一集」，想看单集就切「单集循环」。
+                // 以前这里是整行一段文字，用户压根看不出能点，还以为 App 不会连播。
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("播完", color = Color(0xFFBDBDBD), fontSize = 10.sp)
+                        Spacer(Modifier.width(6.dp))
+                        ModePill("自动下一集", vm.playMode != PlayMode.LOOP_ONE) { vm.usePlayMode(PlayMode.LOOP_ALL) }
+                        Spacer(Modifier.width(4.dp))
+                        ModePill("单集循环", vm.playMode == PlayMode.LOOP_ONE) { vm.usePlayMode(PlayMode.LOOP_ONE) }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (onOpenQueue != null) {
+                            Text(
+                                "播放列表 ${vm.queueItems.size} 条 ›",
+                                color = Color(0xFF90CAF9), fontSize = 10.sp,
+                                modifier = Modifier.clickable { onOpenQueue() }
+                            )
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        Text("外挂字幕自动加载（同名 .srt/.ass/.vtt）", color = Color(0xFF9E9E9E), fontSize = 9.sp)
+                    }
                 }
                 Spacer(Modifier.height(2.dp))
             }
         }
+    }
+}
+
+/** 播放页底部那种“选一个”的小胶囊（连播方式用）。 */
+@Composable
+private fun ModePill(text: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        color = if (selected) Color(0xFFE53935) else Color(0x33FFFFFF),
+        shape = RoundedCornerShape(20.dp),
+        modifier = Modifier.clickable { onClick() }
+    ) {
+        Text(
+            text,
+            color = Color.White,
+            fontSize = 10.sp,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+        )
     }
 }
 
