@@ -30,11 +30,14 @@ import com.qiusuo.media.data.Category
 import com.qiusuo.media.data.MediaDb
 import com.qiusuo.media.data.MediaItem
 import com.qiusuo.media.data.OnlineTrack
+import com.qiusuo.media.data.OnlineBooks
+import com.qiusuo.media.data.BookHit
 import com.qiusuo.media.data.PlayMode
 import com.qiusuo.media.data.Scanner
 import com.qiusuo.media.data.SortBy
 import com.qiusuo.media.domain.ABRepeatPolicy
 import com.qiusuo.media.domain.BookPolicy
+import com.qiusuo.media.domain.BookSourcePolicy
 import com.qiusuo.media.domain.AspectRatioPolicy
 import com.qiusuo.media.domain.AudioEffectPolicy
 import com.qiusuo.media.domain.CacheDownloadPolicy
@@ -65,6 +68,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
+import java.util.Locale
 
 /** 更新/缓存进度面板状态。 */
 data class ProgressUi(
@@ -1309,6 +1313,128 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- 在线开源 ----------
+
+    // ---------- 开源网络书库（在线页第三个页签） ----------
+
+    /** 在线页是不是切到「书库」：true 时下面的音视频列表不显示。 */
+    var booksMode by mutableStateOf(false)
+    var bookQuery by mutableStateOf("")
+    var bookResults by mutableStateOf<List<BookHit>>(emptyList())
+    var bookLoading by mutableStateOf(false)
+    var bookError by mutableStateOf("")
+    /** 本次哪几家书库没连上：如实显示，不装作全网都有。 */
+    var bookFailedSources by mutableStateOf<List<String>>(emptyList())
+
+    fun switchOnlineBooks(on: Boolean) {
+        if (booksMode == on) return
+        booksMode = on
+        if (on && bookResults.isEmpty() && !bookLoading) searchBooks(bookQuery)
+    }
+
+    fun searchBooks(query: String) {
+        bookQuery = query
+        bookLoading = true
+        bookError = ""
+        viewModelScope.launch {
+            try {
+                val r = withContext(Dispatchers.IO) { OnlineBooks.search(query) }
+                bookResults = r.hits
+                bookFailedSources = r.failed
+                if (r.hits.isEmpty()) {
+                    bookError = if (r.failed.isEmpty()) "三家书库都没搜到，换个词试试（书名、作者、朝代）"
+                    else "这次所有书库都没连上，换网络或过会儿再试"
+                }
+            } catch (e: Exception) {
+                bookError = "搜书失败：${e.message}"
+                bookResults = emptyList()
+                bookFailedSources = emptyList()
+            } finally {
+                bookLoading = false
+            }
+        }
+    }
+
+    /**
+     * 点一本书：下过的直接打开；没下过就下载（带进度）→ 记进本地书架 → 打开阅读器。
+     * 只认公有领域/CC 的书库，不碰任何盗版站和网盘分享。
+     */
+    fun openOnlineBook(hit: BookHit) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            val prefix = BookSourcePolicy.safeName(hit.title) + "-" + hit.sourceId + "-"
+            val existing = withContext(Dispatchers.IO) {
+                File(app.filesDir, "online-books").listFiles()
+                    ?.firstOrNull { it.isFile && it.name.startsWith(prefix) && !it.name.endsWith(".part") && it.length() > 1024 }
+            }
+            if (existing != null) {
+                val path = "file://" + existing.absolutePath
+                val old = withContext(Dispatchers.IO) { db.findByPath(path) }
+                if (old != null) {
+                    toast = "这本已经下过，直接打开"
+                    openBook(old)
+                    return@launch
+                }
+                withContext(Dispatchers.IO) { db.upsertAll(listOf(bookItemOf(existing, hit))) }
+                refresh()
+                val saved = withContext(Dispatchers.IO) { db.findByPath(path) }
+                if (saved != null) openBook(saved)
+                return@launch
+            }
+            if (progress != null) {
+                toast = "正在下另一本，等这个完成"
+                return@launch
+            }
+            progress = ProgressUi(title = "下载：${hit.title}", line = "正在连 ${hit.sourceLabel}")
+            try {
+                val f = OnlineBooks.download(app, hit) { done, total ->
+                    withContext(Dispatchers.Main) {
+                        progress = progress?.copy(
+                            line = if (total > 0) "${sizeText(done)} / ${sizeText(total)}" else "已下 ${sizeText(done)}",
+                            permille = if (total > 0) ((done * 1000) / total).toInt().coerceIn(0, 1000) else 0
+                        )
+                    }
+                }
+                val item = bookItemOf(f, hit)
+                withContext(Dispatchers.IO) { db.upsertAll(listOf(item)) }
+                refresh()
+                val saved = withContext(Dispatchers.IO) { db.findByPath(item.path) } ?: item
+                progress = progress?.copy(permille = 1000, done = true, line = "已存到本地书架（${sizeText(f.length())}）")
+                delay(700)
+                progress = null
+                openBook(saved)
+            } catch (e: Exception) {
+                progress = null
+                val msg = e.message ?: "未知错误"
+                toast = "下载失败：$msg"
+                bookError = "「${hit.title}」没下来：$msg"
+            }
+        }
+    }
+
+    /** 下载完的书按「本地文件（sourceType=1）」入本地书架，folder 标明来自哪家书库。 */
+    private fun bookItemOf(f: File, hit: BookHit): MediaItem {
+        val ext = f.extension.lowercase()
+        return MediaItem(
+            kind = 3,
+            sourceType = 1,
+            title = hit.title,
+            artist = hit.author.ifBlank { "作者未标注" },
+            album = hit.sourceLabel,
+            path = "file://" + f.absolutePath,
+            folder = "在线书库·${BookSourcePolicy.label(hit.sourceId)}",
+            size = f.length(),
+            container = ext,
+            searchBlob = MediaClassifyPolicy.searchBlob(hit.title, hit.author),
+            parseStatus = if (BookPolicy.canOpen(ext)) "OK" else "NO_PARSER"
+        )
+    }
+
+    private fun sizeText(bytes: Long): String = when {
+        bytes <= 0 -> "0B"
+        bytes < 1024 -> "${bytes}B"
+        bytes < 1024 * 1024 -> String.format(Locale.ROOT, "%.0fKB", bytes / 1024.0)
+        else -> String.format(Locale.ROOT, "%.1fMB", bytes / 1024.0 / 1024.0)
+    }
 
     fun onlineSearch(query: String) {
         onlineQuery = query

@@ -595,6 +595,58 @@ public class MediaDomainPolicyTest {
         check("片段带省略号且压掉换行", snip.startsWith("…") || snip.endsWith("…"));
         check("分块数向上取整", BookPolicy.chunkCount(10000, 3000) == 4 && BookPolicy.chunkCount(0, 3000) == 0);
 
+
+        System.out.println("== BookSourcePolicy: 书库地址 ==");
+        check("Gutenberg 搜索地址带转义", BookSourcePolicy.searchUrl(BookSourcePolicy.SRC_GUTENBERG, "红楼梦 上").startsWith("https://gutendex.com/books?search=")
+                && BookSourcePolicy.searchUrl(BookSourcePolicy.SRC_GUTENBERG, "红楼梦 上").contains("%20"));
+        check("Gutenberg 空查询给首页", "https://gutendex.com/books?page=1".equals(BookSourcePolicy.searchUrl(BookSourcePolicy.SRC_GUTENBERG, "")));
+        check("Gutenberg 第 2 页", BookSourcePolicy.searchUrl(BookSourcePolicy.SRC_GUTENBERG, "dickens", 2).endsWith("&page=2"));
+        String ar = BookSourcePolicy.searchUrl(BookSourcePolicy.SRC_ARCHIVE_TEXTS, "论语");
+        check("Archive 只收促进带许可的书", ar.contains("mediatype%3Atexts") && ar.contains("publicdomain") && ar.contains("creativecommons"));
+        check("Archive 要 JSON 输出", ar.contains("output=json"));
+        String ws = BookSourcePolicy.searchUrl(BookSourcePolicy.SRC_WIKISOURCE_ZH, "红楼梦");
+        check("维基文库走 api.php", ws.startsWith("https://zh.wikisource.org/w/api.php") && ws.contains("list=search"));
+        check("维基文库空查询走随机条目", ws.isEmpty() == false
+                && BookSourcePolicy.searchUrl(BookSourcePolicy.SRC_WIKISOURCE_ZH, "").contains("list=random"));
+        check("维基文库取正文地址", BookSourcePolicy.wikisourceParseUrl("红楼梦").contains("action=parse"));
+        check("Archive 元数据地址", BookSourcePolicy.archiveMetaUrl("abc123").endsWith("/metadata/abc123"));
+        check("Archive 下载地址拼文件名", BookSourcePolicy.archiveDownloadUrl("abc123", "a b.epub").endsWith("/abc123/a%20b.epub"));
+        check("Gutenberg 直链兜底", "https://www.gutenberg.org/ebooks/123.epub.noimages".equals(BookSourcePolicy.gutenbergEpubUrl(123)));
+
+        System.out.println("== BookSourcePolicy: 格式判定 ==");
+        check("epub mime", "epub".equals(BookSourcePolicy.extOfMime("application/epub+zip")));
+        check("纯文本 mime 带 charset", "txt".equals(BookSourcePolicy.extOfMime("text/plain; charset=utf-8")));
+        check("不认识的是空", "".equals(BookSourcePolicy.extOfMime("audio/mpeg")));
+        check("扩展名从地址取", "txt".equals(BookSourcePolicy.extOfUrl("https://a/b/c.txt?x=1")));
+        check("没扩展名返回空", "".equals(BookSourcePolicy.extOfUrl("https://a/b/c")));
+        check("epub/txt/pdf/md/html 能读", BookSourcePolicy.isReadable("epub") && BookSourcePolicy.isReadable("txt")
+                && BookSourcePolicy.isReadable("pdf") && BookSourcePolicy.isReadable("md") && BookSourcePolicy.isReadable("html"));
+        check("mobi/azw3 明确不能读", !BookSourcePolicy.isReadable("mobi") && !BookSourcePolicy.isReadable("azw3"));
+        check("mobi 标签写清楚打不开", BookSourcePolicy.formatLabel("mobi").contains("打不开"));
+        check("未知格式标签", "未知格式".equals(BookSourcePolicy.formatLabel("")));
+        check("语言翻中文", "中文".equals(BookSourcePolicy.langLabel("zh")) && "英语".equals(BookSourcePolicy.langLabel("en-GB")));
+        check("体积闸", BookSourcePolicy.withinLimit(0) && BookSourcePolicy.withinLimit(100*1024*1024 == 0 ? 0 : BookSourcePolicy.MAX_BOOK_BYTES)
+                && !BookSourcePolicy.withinLimit(BookSourcePolicy.MAX_BOOK_BYTES + 1));
+
+        System.out.println("== BookSourcePolicy: HTML 洗文本 ==");
+        String html = "<html><head><style>p{color:red}</style><script>var a=1;</script></head><body>"
+                + "<h1>第一卷</h1><p>第一段&amp;接着</p><p>第二段&nbsp;带空格</p><!-- 注释 --><br/>第三行</body></html>";
+        String txt = BookSourcePolicy.stripHtml(html);
+        check("脚本样式注释都去掉", !txt.contains("var a=1") && !txt.contains("color:red") && !txt.contains("注释"));
+        check("块级标签变换行", txt.contains("第一卷") && txt.contains("第一段&接着"));
+        check("实体解码", txt.contains("&") && !txt.contains("&amp;") && !txt.contains("&nbsp;"));
+        check("标签全清掉", !txt.contains("<") && !txt.contains(">"));
+        check("空输入不炸", "".equals(BookSourcePolicy.stripHtml(null)) && "".equals(BookSourcePolicy.stripHtml("")));
+        check("编辑链接去掉", !BookSourcePolicy.stripHtml("正文<a>[编辑]</a>").contains("编辑"));
+        check("数字实体", "中".equals(BookSourcePolicy.decodeEntities("&#20013;")) && "A".equals(BookSourcePolicy.decodeEntities("&#x41;")));
+        check("坏实体原样留", "&bad".equals(BookSourcePolicy.decodeEntities("&bad")));
+
+        System.out.println("== BookSourcePolicy: 文件名 ==");
+        check("路径非法字符被换掉", !BookSourcePolicy.safeName("a/b:c*d?e").contains("/") && !BookSourcePolicy.safeName("a/b:c*d?e").contains(":"));
+        check("空标题有兜底", "book".equals(BookSourcePolicy.safeName("   ")) && "book".equals(BookSourcePolicy.safeName(null)));
+        check("超长截断", BookSourcePolicy.safeName("书".repeat(200)).length() <= 60);
+        check("超限提示带原因", BookSourcePolicy.tooLargeReason(BookSourcePolicy.MAX_BOOK_BYTES + 1).contains("超过"));
+
         System.out.println("== 结果：通过 " + passed + "，失败 " + failed + " ==");
         if (failed > 0) System.exit(1);
     }

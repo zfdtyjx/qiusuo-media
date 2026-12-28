@@ -1,6 +1,7 @@
 package com.qiusuo.media.ui
 
 import kotlinx.coroutines.launch
+import com.qiusuo.media.domain.BookSourcePolicy
 import com.qiusuo.media.domain.QueueEditPolicy
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material.icons.filled.MoreVert
@@ -106,6 +107,7 @@ import com.qiusuo.media.domain.OnlineRecordPolicy
 import com.qiusuo.media.domain.ResumePolicy
 import com.qiusuo.media.domain.MediaDecodePolicy
 import com.qiusuo.media.domain.MediaTagPolicy
+import com.qiusuo.media.data.BookHit
 import com.qiusuo.media.data.MediaItem
 import com.qiusuo.media.data.PlayMode
 import com.qiusuo.media.data.SortBy
@@ -598,11 +600,130 @@ private fun MediaRowContent(vm: AppViewModel, m: MediaItem, onClick: () -> Unit,
 @Composable
 private fun OnlineScreen(vm: AppViewModel) {
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(selected = vm.onlineVideo, onClick = { vm.switchOnlineType(true) }, label = { Text("老电影·纪录片") })
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = !vm.booksMode && vm.onlineVideo,
+                onClick = { vm.switchOnlineBooks(false); vm.switchOnlineType(true) },
+                label = { Text("老电影·纪录片") }
+            )
             Spacer(Modifier.width(8.dp))
-            FilterChip(selected = !vm.onlineVideo, onClick = { vm.switchOnlineType(false) }, label = { Text("老唱片·广播") })
+            FilterChip(
+                selected = !vm.booksMode && !vm.onlineVideo,
+                onClick = { vm.switchOnlineBooks(false); vm.switchOnlineType(false) },
+                label = { Text("老唱片·广播") }
+            )
+            Spacer(Modifier.width(8.dp))
+            FilterChip(
+                selected = vm.booksMode,
+                onClick = { vm.switchOnlineBooks(true) },
+                label = { Text("开源书库") }
+            )
         }
+        if (vm.booksMode) BookLibrarySection(vm) else OnlineMediaSection(vm)
+    }
+}
+
+/** 开源网络书库：搜书 → 下载 → 进本地书架阅读。只碰公有领域 / CC 授权的书库。 */
+@Composable
+private fun BookLibrarySection(vm: AppViewModel) {
+    Column(Modifier.fillMaxSize()) {
+        OutlinedTextField(
+            value = vm.bookQuery,
+            onValueChange = { vm.bookQuery = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            placeholder = { Text("书名或作者：红楼梦 / 论语 / Dickens", fontSize = 12.sp) },
+            singleLine = true,
+            trailingIcon = {
+                TextButton(onClick = { vm.searchBooks(vm.bookQuery) }) { Text("搜书") }
+            }
+        )
+        Text(
+            "三个都是公有领域/开源授权的书库：中文维基文库（中文古籍原文）、Project Gutenberg、Internet Archive 图书。" +
+                "点一本书就下载到手机（EPUB 优先，没有就纯文本；维基文库取正文转纯文本），自动记进本地库「电子书」页签，下完离线可看、能切章、能全文搜。",
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+        )
+        if (vm.bookFailedSources.isNotEmpty()) {
+            Text(
+                "这次没连上：" + vm.bookFailedSources.joinToString("；"),
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+            )
+        }
+        if (vm.bookLoading) {
+            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            }
+        }
+        if (vm.bookError.isNotBlank()) {
+            Text(
+                vm.bookError, fontSize = 11.sp, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+        }
+        LazyColumn(Modifier.fillMaxSize()) {
+            if (vm.bookResults.isEmpty() && !vm.bookLoading) {
+                item {
+                    Text(
+                        "输入书名后点「搜书」；不输直接点，会给你各库首页的推荐书目。",
+                        fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+            items(vm.bookResults, key = { it.id }) { hit -> BookResultRow(vm, hit) }
+        }
+    }
+}
+
+@Composable
+private fun BookResultRow(vm: AppViewModel, hit: BookHit) {
+    Column(
+        Modifier.fillMaxWidth().clickable { vm.openOnlineBook(hit) }
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                hit.title, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(8.dp))
+            // 认不出来的格式直接写「打不开」，别让用户白下一趟
+            val fmtColor = if (hit.format.isBlank() || hit.readable) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.outline
+            Text(hit.formatLabel, fontSize = 9.sp, color = fmtColor)
+        }
+        val meta = listOf(hit.author, hit.langLabel, hit.year, hit.sourceLabel)
+            .filter { it.isNotBlank() }.joinToString(" · ")
+        if (meta.isNotBlank()) {
+            Text(
+                meta, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp)
+            )
+        }
+        if (hit.note.isNotBlank()) {
+            Text(
+                hit.note, fontSize = 9.sp, color = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.padding(top = 2.dp)
+            )
+        }
+        Text(
+            "许可：" + BookSourcePolicy.license(hit.sourceId),
+            fontSize = 9.sp, color = MaterialTheme.colorScheme.outline,
+            modifier = Modifier.padding(top = 2.dp)
+        )
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
+}
+
+@Composable
+private fun OnlineMediaSection(vm: AppViewModel) {
+    Column(Modifier.fillMaxSize()) {
         // 自己贴地址：软件只负责把地址交给 VLC，不猜源站结构（HLS/RTSP/局域网全走这条路）
         Card(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),

@@ -49,16 +49,25 @@ class PdfBook private constructor(
     companion object {
         /** 打开失败抛异常，由调用方 try/catch 转成界面提示。 */
         fun open(context: Context, uri: Uri): PdfBook {
-            val pfd = context.contentResolver.openFileDescriptor(uri, "r")
+            // file:// （在线书库下载到私有目录的书）走本地 fd；其余走 ContentResolver
+            val pfd = if (uri.scheme == "file") {
+                runCatching {
+                    ParcelFileDescriptor.open(File(requireNotNull(uri.path)), ParcelFileDescriptor.MODE_READ_ONLY)
+                }.getOrNull()
+            } else {
+                context.contentResolver.openFileDescriptor(uri, "r")
+            }
             if (pfd != null) {
                 return PdfBook(PdfRenderer(pfd), pfd, null)
             }
             // 退路：复制到 cache 再打开
             val tmp = File(context.cacheDir, "pdf/${System.currentTimeMillis()}.pdf")
             tmp.parentFile?.mkdirs()
-            context.contentResolver.openInputStream(uri).use { input ->
-                requireNotNull(input) { "读不到文件" }
-                tmp.outputStream().use { out -> input.copyTo(out) }
+            val input = if (uri.scheme == "file") File(requireNotNull(uri.path)).inputStream()
+            else context.contentResolver.openInputStream(uri)
+            input.use { src ->
+                requireNotNull(src) { "读不到文件" }
+                tmp.outputStream().use { out -> src.copyTo(out) }
             }
             require(tmp.length() > 0) { "文件是空的" }
             val pfd2 = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)

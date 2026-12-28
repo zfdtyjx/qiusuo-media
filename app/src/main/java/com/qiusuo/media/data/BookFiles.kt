@@ -114,7 +114,14 @@ object BookFiles {
     }
 
     private fun openStream(context: Context, uri: Uri): InputStream? = try {
-        context.contentResolver.openInputStream(uri)
+        // 在线书库下载下来的书在 App 私有目录里，路径是 file://；ContentResolver 打不开 file 方案，
+        // 这里必须自己分流，否则「下载成功但一打开就是空白」。
+        if (uri.scheme == "file") {
+            val p = uri.path
+            if (p.isNullOrBlank()) null else java.io.File(p).inputStream()
+        } else {
+            context.contentResolver.openInputStream(uri)
+        }
     } catch (e: Exception) {
         null
     }
