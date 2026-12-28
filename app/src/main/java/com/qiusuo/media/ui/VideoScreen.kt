@@ -507,9 +507,9 @@ fun VideoScreen(vm: AppViewModel, onOpenQueue: (() -> Unit)? = null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("播完", color = Color(0xFFBDBDBD), fontSize = 10.sp)
                         Spacer(Modifier.width(6.dp))
-                        ModePill("自动下一集", vm.playMode != PlayMode.LOOP_ONE) { vm.usePlayMode(PlayMode.LOOP_ALL) }
+                        ModePill("自动下一集", !vm.videoLoopOne) { vm.useVideoLoopOne(false) }
                         Spacer(Modifier.width(4.dp))
-                        ModePill("单集循环", vm.playMode == PlayMode.LOOP_ONE) { vm.usePlayMode(PlayMode.LOOP_ONE) }
+                        ModePill("单集循环", vm.videoLoopOne) { vm.useVideoLoopOne(true) }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (onOpenQueue != null) {

@@ -449,6 +449,28 @@ public class MediaDomainPolicyTest {
         check("集号提示文案", "第10集".equals(SeriesEpisodePolicy.episodeLabel(e10))
                 && "".equals(SeriesEpisodePolicy.episodeLabel(SeriesEpisodePolicy.parse("尚公主 2024", "x"))));
 
+        // 2026-12-28 真跑用户文件名补出来的漏洞：正则里用 \b 判边界，而下划线算 \w，没有边界，
+        // 于是「第04集_S01E03」这种最常见的下载器命名解析成 0 集，同一部剧被拆成一条一条，连播全断。
+        check("下划线包着的 S01E03 也认（旧写法 \\bS 在这里匹配不到）",
+                SeriesEpisodePolicy.parse("尚公主_S01E03.mp4", "x").episode == 3
+                        && SeriesEpisodePolicy.parse("尚公主_S01E03.mp4", "x").season == 1);
+        check("下划线包着的 EP12 也认",
+                SeriesEpisodePolicy.parse("尚公主_EP12.mkv", "x").episode == 12
+                        && SeriesEpisodePolicy.parse("尚公主_ep.07.txt", "x").episode == 7);
+        check("方括号/书名号包着的 E05 也认",
+                SeriesEpisodePolicy.parse("【尚公主】E05.mp4", "x").episode == 5
+                        && SeriesEpisodePolicy.parse("《尚公主》E06.mp4", "x").episode == 6);
+        check("1080p 尾巴在下划线后也要剥掉（否则同剧被算成两部）",
+                SeriesEpisodePolicy.sameSeries(SeriesEpisodePolicy.parse("庆余年2_第03集_1080p", "x"),
+                        SeriesEpisodePolicy.parse("庆余年2_第04集_720p", "x"))
+                        && "庆余年2".equals(SeriesEpisodePolicy.parse("庆余年2_第03集_1080p", "x").seriesKey));
+        check("用户实际那部剧 12 集能按 1..12 排好（带每集不同的时间戳尾巴）",
+                seriesSortedAs("走马上任", new int[]{4, 12, 1, 10, 5, 2, 3, 6, 7, 8, 9, 11}));
+        check("剧名相同但文件在不同文件夹也算同一部（Download 与 Movies 都要连播）",
+                SeriesEpisodePolicy.sameSeries(
+                        SeriesEpisodePolicy.parse("走马上任_第05集_155877", "Download"),
+                        SeriesEpisodePolicy.parse("走马上任_第06集_155878", "Movies")));
+
         // 真机报的样例：文件名是「尚公主_第19集_155530」，尾巴那串时间是录制时间戳，每集都不一样。
         // 以前这串数字被并进剧名，同一部剧每集算出不同 key，连播序列永远凑不出 2 条。
         SeriesEpisodePolicy.Ep ts18 = SeriesEpisodePolicy.parse("尚公主_第18集_155530", "Movies");
@@ -667,5 +689,21 @@ public class MediaDomainPolicyTest {
 
         System.out.println("== 结果：通过 " + passed + "，失败 " + failed + " ==");
         if (failed > 0) System.exit(1);
+    }
+
+    /** 造一批「剧名_第NN集_时间戳」的真实文件名，按 compare 排完看集号是不是 1..12。 */
+    private static boolean seriesSortedAs(String drama, int[] rawOrder) {
+        java.util.List<SeriesEpisodePolicy.Ep> eps = new java.util.ArrayList<>();
+        for (int i = 0; i < rawOrder.length; i++) {
+            int ep = rawOrder[i];
+            String title = drama + "_第" + (ep < 10 ? "0" + ep : String.valueOf(ep)) + "集_" + (155870 + ep * 7);
+            eps.add(SeriesEpisodePolicy.parse(title, "Download"));
+        }
+        eps.sort(SeriesEpisodePolicy::compare);
+        for (int i = 0; i < eps.size(); i++) {
+            if (eps.get(i).episode != i + 1) return false;
+            if (!drama.equals(eps.get(i).seriesKey)) return false;
+        }
+        return true;
     }
 }

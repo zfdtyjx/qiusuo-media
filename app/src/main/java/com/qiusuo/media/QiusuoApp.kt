@@ -30,6 +30,7 @@ object Prefs {
     const val KEY_OUTRO = "outro_skip_sec"
     const val KEY_SKIP_ENABLED = "skip_enabled"
     const val KEY_PLAY_MODE = "default_play_mode"
+    const val KEY_VIDEO_LOOP_ONE = "video_loop_one"
     const val KEY_CACHE_MAX_MB = "cache_max_mb"
     const val KEY_AUTO_UPDATE = "auto_check_update"
     const val KEY_WEB_VERSION = "web_content_version"
@@ -64,6 +65,15 @@ object Prefs {
     var defaultPlayMode: String
         get() = sp.getString(KEY_PLAY_MODE, "LOOP_ALL") ?: "LOOP_ALL"
         set(v) = sp.edit().putString(KEY_PLAY_MODE, v).apply()
+
+    /**
+     * 视频播完是「自动下一集」还是「单集循环」，与音乐页的单曲循环/随机彻底分开。
+     * 以前视频页的「自动下一集/单集循环」直接改全局 playMode，用户在音乐页点过单曲循环，
+     * 视频播完就原地重播，表现就是「继续播放点了不接下一集」。
+     */
+    var videoLoopOne: Boolean
+        get() = sp.getBoolean(KEY_VIDEO_LOOP_ONE, false)
+        set(v) = sp.edit().putBoolean(KEY_VIDEO_LOOP_ONE, v).apply()
 
     /** 音效预设 id（standard/vocal/zunxiang/bass/immersive），默认标准。 */
     var audioEffect: String

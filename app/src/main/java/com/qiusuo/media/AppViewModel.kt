@@ -204,6 +204,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var position by mutableStateOf(0L)
     var duration by mutableStateOf(0L)
     var playMode by mutableStateOf(PlayMode.of(Prefs.defaultPlayMode))
+    /** 视频自己的一档：true=单集循环，false=播完自动下一集。跟音乐页的 playMode 互不干扰。 */
+    var videoLoopOne by mutableStateOf(Prefs.videoLoopOne)
     var queueItems by mutableStateOf<List<MediaItem>>(emptyList())
     var showVideo by mutableStateOf(false)
     var speed by mutableStateOf(1.0f)
@@ -362,7 +364,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val c = runCatching { future.get() }.getOrNull()
             controller = c
             c?.addListener(listener)
-            applyPlayMode(playMode)
+            applyPlayMode(playMode, forVideo = playingKind == 2)
         }, ContextCompat.getMainExecutor(app))
         startTicker()
         if (Prefs.autoCheckUpdate) viewModelScope.launch { checkUpdate(manual = false) }
@@ -685,17 +687,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val same = list.filter { m ->
             if (m.kind != current.kind) return@filter false
             val ep = SeriesEpisodePolicy.parse(m.title, m.folder)
-            if (!ep.hasEpisode || !SeriesEpisodePolicy.sameSeries(curEp, ep)) return@filter false
-            // 剧名相同但散在不同文件夹的（两部同名不同片），不串成一条队列；任一方没目录信息时只看剧名
-            current.folder.isBlank() || m.folder.isBlank() || m.folder == current.folder
+            ep.hasEpisode && SeriesEpisodePolicy.sameSeries(curEp, ep)
         }
         if (same.size < 2) return list
-        val ordered = same.sortedWith(Comparator { a, b ->
+        val sortedSame = same.sortedWith(Comparator { a, b ->
             val ea = SeriesEpisodePolicy.parse(a.title, a.folder)
             val eb = SeriesEpisodePolicy.parse(b.title, b.folder)
             val c = SeriesEpisodePolicy.compare(ea, eb)
             if (c != 0) c else a.title.compareTo(b.title, ignoreCase = true)
         })
+        // 以前这里还要求「同一文件夹」，于是 Download 里的第 5 集和 Movies 里的第 6 集不认同一部剧，
+        // 队列只剩当前这一条 → 点上一集/播完都只能回片头。用户口径是「不管在哪打开都顺序播」，故改为只看剧名+集号。
+        // 代价是两部同名不同片会被串；用「同一集号只留一份」兜住：优先留当前这条、其次留同目录的。
+        val byEpisode = LinkedHashMap<Int, MediaItem>()
+        for (m in sortedSame) {
+            val ep = SeriesEpisodePolicy.parse(m.title, m.folder).episode
+            val old = byEpisode[ep]
+            if (old == null) { byEpisode[ep] = m; continue }
+            val oldScore = (if (old.id == current.id) 2 else 0) + (if (current.folder.isNotBlank() && old.folder == current.folder) 1 else 0)
+            val newScore = (if (m.id == current.id) 2 else 0) + (if (current.folder.isNotBlank() && m.folder == current.folder) 1 else 0)
+            if (newScore > oldScore) byEpisode[ep] = m
+        }
+        val ordered = byEpisode.values.toList()
         val sameIds = ordered.mapTo(HashSet()) { it.id }
         val rest = list.filter { it.id !in sameIds }
         // 插回原来的位置：这样队列里“这一部剧”仍然待在用户点它的那个区域，不整体搬到最前面
@@ -773,7 +786,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val startPos = ResumePolicy.resumePosition(item.sourceType, item.lastPositionMs, item.durationMs)
         val mediaItems = list.map { toMedia3(it) }
         c.setMediaItems(mediaItems, index, startPos)
-        applyPlayMode(playMode)
+        applyPlayMode(playMode, forVideo = item.kind == 2)
         c.prepare()
         c.play()
         applyAudioEffect()
@@ -857,7 +870,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (!usingVlc) return
                     toast = message
                     isPlaying = false
-                    if (playMode != PlayMode.LOOP_ONE) vlcAdvance(auto = true)
+                    if (currentLoopMode() != PlayMode.LOOP_ONE) vlcAdvance(auto = true)
                 }
             }
             vlc = e
@@ -869,7 +882,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val q = queueItems
         if (q.isEmpty()) return
         val cur = vlcIndex.coerceIn(0, q.size - 1)
-        val nextIdx: Int = when (playMode) {
+        val nextIdx: Int = when (currentLoopMode()) {
             PlayMode.LOOP_ONE -> if (auto) cur else (cur + 1) % q.size
             PlayMode.SHUFFLE -> if (q.size == 1) 0 else {
                 var r = cur
@@ -960,7 +973,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val idx = c.currentMediaItemIndex.coerceIn(0, count - 1)
         // 手动点「下一个」必须真的换下一首：单曲循环下 seekToNextMediaItem() 会按循环模式留在当前首，不能依赖它
         if (idx + 1 < count) { c.seekTo(idx + 1, 0L); return }
-        if (playMode == PlayMode.ORDER) {
+        if (currentLoopMode() == PlayMode.ORDER) {
             // 顺序播放到最后一个：停住并把进度放到末尾
             saveNow()
             c.pause()
@@ -1000,7 +1013,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         // 已经是第一条：顺序播放没有「前一条」，给个明确提示，别默默拉回片头让人以为点了没反应
-        if (idx == 0 && playMode == PlayMode.ORDER) {
+        if (idx == 0 && currentLoopMode() == PlayMode.ORDER) {
             c.seekTo(0L)
             toast = "这已是第一条"
             return
@@ -1016,17 +1029,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun usePlayMode(mode: PlayMode) {
         playMode = mode
         Prefs.defaultPlayMode = mode.name
-        applyPlayMode(mode)
+        applyPlayMode(mode, forVideo = playingKind == 2)
     }
 
-    private fun applyPlayMode(mode: PlayMode) {
+    /**
+     * 视频不吃音乐那套模式：视频只认 videoLoopOne（自动下一集 / 单集循环），
+     * 音乐页设的单曲循环、随机不会把视频的连播掐死。
+     */
+    private fun applyPlayMode(mode: PlayMode, forVideo: Boolean = false) {
         val c = controller ?: return
+        if (forVideo) {
+            c.shuffleModeEnabled = false
+            c.repeatMode = if (videoLoopOne) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_ALL
+            return
+        }
         when (mode) {
             PlayMode.ORDER -> { c.repeatMode = Player.REPEAT_MODE_OFF; c.shuffleModeEnabled = false }
             PlayMode.LOOP_ALL -> { c.repeatMode = Player.REPEAT_MODE_ALL; c.shuffleModeEnabled = false }
             PlayMode.LOOP_ONE -> { c.repeatMode = Player.REPEAT_MODE_ONE; c.shuffleModeEnabled = false }
             PlayMode.SHUFFLE -> { c.repeatMode = Player.REPEAT_MODE_ALL; c.shuffleModeEnabled = true }
         }
+    }
+
+    /** 当前正在播的内容该用哪一档循环：视频看 videoLoopOne，音乐看 playMode。 */
+    private fun currentLoopMode(): PlayMode =
+        if (playingKind == 2) (if (videoLoopOne) PlayMode.LOOP_ONE else PlayMode.LOOP_ALL) else playMode
+
+    /** 视频页那个「自动下一集 / 单集循环」开关，只改视频这一档。 */
+    fun useVideoLoopOne(on: Boolean) {
+        videoLoopOne = on
+        Prefs.videoLoopOne = on
+        if (playingKind == 2) applyPlayMode(playMode, forVideo = true)
+        toast = if (on) "视频：播完只循环这一集" else "视频：播完自动播下一集"
     }
 
     /** 音乐播放页“播放模式”按钮：顺序 → 列表循环 → 单曲循环 → 随机 → 回到顺序。 */

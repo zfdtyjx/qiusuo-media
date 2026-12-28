@@ -21,18 +21,21 @@ public final class SeriesEpisodePolicy {
     }
 
     /** S01E02 / s1e2 */
-    private static final Pattern P_SXXEYY = Pattern.compile("(?i)\\bS(\\d{1,2})\\s*[-_.]?\\s*E(\\d{1,4})\\b");
+    // 注意用 (?<![A-Za-z0-9]) 而不是 \b：下划线算 \w，没边界的 "第04集_S01E03" 里 \bS 匹配不到，
+    // 实测 "尚公主_S01E03.mp4" 旧的 \b 写法解析成 0 集，同剧集全被拆散，连播就断在这里。
+    private static final Pattern P_SXXEYY = Pattern.compile("(?i)(?<![A-Za-z0-9])S(\\d{1,2})\\s*[-_.]?\\s*E(\\d{1,4})(?![A-Za-z0-9])");
     /** 第3集 / 第03話 / 第2期 / 第5回 */
     private static final Pattern P_ZH_NUM = Pattern.compile("第\\s*(\\d{1,4})\\s*[集话話期回]");
     /** 第三集 / 第十二回 */
     private static final Pattern P_ZH_CN = Pattern.compile("第\\s*([零〇一二三四五六七八九十百千两]{1,6})\\s*[集话話期回]");
     /** EP12 / ep.12 / E12 */
-    private static final Pattern P_EP = Pattern.compile("(?i)\\bE[Pp]?\\.?\\s*(\\d{1,4})\\b");
+    // 同上：书名号/下划线包着时 \b 不成立，"尚公主_EP12.mkv" 实测解析成 0 集
+    private static final Pattern P_EP = Pattern.compile("(?i)(?<![A-Za-z0-9])E[Pp]?\\.?\\s*(\\d{1,4})(?![A-Za-z0-9])");
     /** 结尾或分隔符包着的裸数字："尚公主 12"、"剧名_012"、"[03]" */
     private static final Pattern P_BARE = Pattern.compile("(?:^|[\\s_\\-.\\[\\]()（）【】])(\\d{1,4})(?=[\\s_\\-.\\[\\]()（）【】]|$)");
     /** 标题里常见的清晰度/来源尾巴，拼剧名时先切掉，避免 "剧名 1080p" 跟 "剧名" 被当成两部剧 */
     private static final Pattern P_NOISE = Pattern.compile(
-            "(?i)\\b(1080p|720p|2160p|4k|8k|hdtv|web-?dl|webrip|bluray|bdrip|x264|x265|h264|h265|hevc|aac|dts|国语|粤语|中字|双语|高清|超清|蓝光|完整版|未删减)\\b");
+            "(?i)(?<![A-Za-z0-9])(1080p|720p|2160p|4k|8k|hdtv|web-?dl|webrip|bluray|bdrip|x264|x265|h264|h265|hevc|aac|dts|国语|粤语|中字|双语|高清|超清|蓝光|完整版|未删减)(?![A-Za-z0-9])");
     private static final Pattern P_VIDEO_EXT = Pattern.compile("(?i)\\.(mp4|mkv|avi|mov|wmv|flv|ts|m2ts|rmvb|rm|webm|mpg|mpeg|m4v|3gp|ogv)$");
 
     /** 一条片子解析出来的剧集信息。 */
