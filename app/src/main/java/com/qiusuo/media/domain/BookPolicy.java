@@ -284,4 +284,76 @@ public final class BookPolicy {
         if (textLength <= 0 || chunkSize <= 0) return 0;
         return (textLength + chunkSize - 1) / chunkSize;
     }
+
+    // ---------- 自动归类（按名称，不靠人工选文件夹） ----------
+
+    /** 卷/册/部/集后缀，用来把同一本书的不同卷归到一组。 */
+    private static final Pattern VOL_TAIL = Pattern.compile(
+        "[\\s_\\-—·]*(第?[0-9一二三四五六七八九十百]+[卷册部集篇辑]|卷[0-9一二三四五六七八九十]+|[上中下][册卷部篇]|vol\\.?\\s*[0-9ivx]+|part\\s*[0-9ivx]+)\\s*$",
+        Pattern.CASE_INSENSITIVE);
+
+    /** 尾部纯序号：(1) （2） [3] - 4 _5 */
+    private static final Pattern ORD_TAIL = Pattern.compile(
+        "[\\s_\\-—·]*[\\(（\\[【]?[0-9]{1,3}[\\)）\\]】]?\\s*$");
+
+    /** 书名里的版本/日期尾巴：v1.2、2020、2024版、修订版、第2版。 */
+    private static final Pattern VER_TAIL = Pattern.compile(
+        "[\\s_\\-—·]*(v?[0-9]+(\\.[0-9]+)+|(19|20)[0-9]{2}\\s*年?(版)?|第?[0-9一二三四五六七八九十]+版|修订版|增补版|新版|珍藏版|插图版)\\s*$",
+        Pattern.CASE_INSENSITIVE);
+
+    /**
+     * 同一本书的归类键：去掉扩展名、卷册号、尾部序号、版本年份之后的书名。
+     * 例：「起重机械电气维修 上册.pdf」「起重机械电气维修(2).pdf」都归到「起重机械电气维修」。
+     */
+    public static String seriesKey(String fileName) {
+        String n = titleOf(fileName);
+        if (n.isEmpty()) return "未分类";
+        // 反复剥尾巴（顺序可能混着来：上册(2)、第2版 2020）
+        for (int i = 0; i < 4; i++) {
+            String before = n;
+            n = n.replaceAll("\\([0-9]{1,3}\\)$", "").replaceAll("（[0-9一二三四五六七八九十]{1,3}）$", "").trim();
+            n = VOL_TAIL.matcher(n).replaceAll("").trim();
+            n = ORD_TAIL.matcher(n).replaceAll("").trim();
+            n = VER_TAIL.matcher(n).replaceAll("").trim();
+            if (n.equals(before)) break;
+        }
+        n = n.replaceAll("[\\s_\\-—·]+$", "").trim();
+        return n.isEmpty() ? titleOf(fileName) : n;
+    }
+
+    /** 主题标签（按书名关键词猜）：一本讲起重电气的书自动挂到「起重机械·电气」这组。 */
+    public static String topicTag(String name) {
+        String s = (name == null ? "" : name).toLowerCase(Locale.ROOT);
+        if (s.isEmpty()) return "";
+        // 标准/规范先判：一堆 GB、规程集中成一组最好找，比按“起重”分散更实用
+        if (containsAny(s, "标准", "规范", "规程", "gb", "gb/t", "验收", "技术条件", "code")) return "标准规范";
+        if (containsAny(s, "起重", "吊装", "门机", "塔机", "塔吊", "桥机", "起重机", "crane", "hoist")) return "起重机械";
+        if (containsAny(s, "电气", "电工", "配电", "变频", "plc", "自动化", "控制柜", "接线", "电机", "electric")) return "电气自动化";
+        if (containsAny(s, "手册", "指南", "教程", "入门", "实战", "大全", "百科", "速查", "handbook", "guide")) return "手册指南";
+        if (containsAny(s, "小说", "文学", "故事", "散文", "诗集", "游记", "novel")) return "小说文学";
+        if (containsAny(s, "英语", "english", "词汇", "单词", "语法", "词典", "字典", "汉英", "英汉", "dictionary")) return "外语工具";
+        if (containsAny(s, "童话", "绘本", "儿童", "小学", "初中", "高中", "教材", "课本", "试卷", "习题")) return "教材教辅";
+        if (containsAny(s, "中医", "养生", "健康", "医学", "药", "急救", "健身", "运动")) return "健康医学";
+        if (containsAny(s, "编程", "代码", "算法", "python", "java", "kotlin", "c++", "数据库", "linux", "计算机", "it")) return "计算机";
+        if (containsAny(s, "历史", "哲学", "经济", "管理", "法律", "心理", "社会")) return "人文社科";
+        if (containsAny(s, "水电站", "水电", "施工", "工程", "机电", "安装", "检修", "维护", "安全")) return "工程施工";
+        return "";
+    }
+
+    private static boolean containsAny(String s, String... keys) {
+        for (String k : keys) if (s.contains(k)) return true;
+        return false;
+    }
+
+    /**
+     * 书架上的归组名：先看主题标签，认不出来就看真实目录名，再不行按文件类型兜。
+     * 全部自动判断，用户不用选文件夹也不用手动分类。
+     */
+    public static String groupOf(String fileName, String folder) {
+        String tag = topicTag(titleOf(fileName) + " " + (folder == null ? "" : folder));
+        if (!tag.isEmpty()) return tag;
+        if (folder != null && !folder.trim().isEmpty() && !"0".equals(folder.trim())) return folder.trim();
+        String t = typeLabel(fileName);
+        return t.isEmpty() ? "未分类" : t + " 文档";
+    }
 }

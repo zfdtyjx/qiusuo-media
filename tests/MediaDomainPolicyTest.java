@@ -647,6 +647,24 @@ public class MediaDomainPolicyTest {
         check("超长截断", BookSourcePolicy.safeName("书".repeat(200)).length() <= 60);
         check("超限提示带原因", BookSourcePolicy.tooLargeReason(BookSourcePolicy.MAX_BOOK_BYTES + 1).contains("超过"));
 
+        System.out.println("== BookPolicy: 按名称自动归类 ==");
+        check("卷册尾巴剥掉", "起重机械电气维修".equals(BookPolicy.seriesKey("起重机械电气维修 上册.pdf")));
+        check("尾部序号剥掉", "起重机械电气维修".equals(BookPolicy.seriesKey("起重机械电气维修(2).pdf")));
+        check("中文括号序号剥掉", "PLC 编程入门".equals(BookPolicy.seriesKey("PLC 编程入门（三）.epub")));
+        check("版本年份剥掉", "变频器调试".equals(BookPolicy.seriesKey("变频器调试 第2版 2020.pdf")));
+        check("无尾巴原样", "红楼梦".equals(BookPolicy.seriesKey("红楼梦.txt")));
+        check("空名不炸", "未命名".equals(BookPolicy.seriesKey("")));
+        check("主题：起重", "起重机械".equals(BookPolicy.topicTag("门式起重机检修手册")));
+        check("主题：电气", "电气自动化".equals(BookPolicy.topicTag("变频器与PLC应用")));
+        check("主题：标准", "标准规范".equals(BookPolicy.topicTag("GB/T 3811 起重机设计规范")));
+        check("主题：外语", "外语工具".equals(BookPolicy.topicTag("英汉机电词典")));
+        check("主题：认不出返回空", "".equals(BookPolicy.topicTag("随手记的东西")));
+        check("规程归标准组", "标准规范".equals(BookPolicy.groupOf("塔式起重机安全规程.pdf", "Download")));
+        check("手册归起重组", "起重机械".equals(BookPolicy.groupOf("门式起重机检修手册.pdf", "Download")));
+        check("分组退回目录名", "Download".equals(BookPolicy.groupOf("随手记.pdf", "Download")));
+        check("分组再退类型", "PDF 文档".equals(BookPolicy.groupOf("随手记.pdf", "")));
+        check("系列键用于同书归组", BookPolicy.seriesKey("水电施工手册 第一册.pdf").equals(BookPolicy.seriesKey("水电施工手册 第二册.pdf")));
+
         System.out.println("== 结果：通过 " + passed + "，失败 " + failed + " ==");
         if (failed > 0) System.exit(1);
     }

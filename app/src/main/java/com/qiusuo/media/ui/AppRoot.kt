@@ -66,6 +66,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -422,11 +423,28 @@ private fun LibraryScreen(vm: AppViewModel, onAddBookFolder: () -> Unit) {
                     fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onAddBookFolder) { Text("添加书籍文件夹") }
+                TextButton(onClick = { vm.scanBooks() }) { Text("自动扫描") }
+                if (!vm.allFilesGranted()) {
+                    TextButton(onClick = { vm.requestAllFiles() }) { Text("开全盘权限") }
+                }
+                TextButton(onClick = onAddBookFolder) { Text("指定文件夹", fontSize = 11.sp) }
             } else {
                 Text("${list.size} 个 · ${vm.playMode.label} · 左滑可删", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { vm.playQueueFromCurrent() }) { Text("从头连播") }
+            }
+        }
+
+        if (isBook && list.isNotEmpty() && !vm.allFilesGranted()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "没开全盘权限，只扫到系统索引里的一部分书",
+                    fontSize = 10.sp, color = MaterialTheme.colorScheme.outline, modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { vm.requestAllFiles() }) { Text("去开", fontSize = 11.sp) }
             }
         }
 
@@ -436,14 +454,23 @@ private fun LibraryScreen(vm: AppViewModel, onAddBookFolder: () -> Unit) {
                     if (isBook) {
                         Text("还没有电子书", fontSize = 14.sp)
                         Text(
-                            "安卓 13 以后系统不允许 App 直接翻 PDF/EPUB/TXT，只能用「挑一个文件夹」的方式授权。\n" +
-                                "把书放好（比如 Download、Documents 或自建的 Books 目录），点下面按钮选那个文件夹就行，授权一次以后都能用。",
+                            "点下面「自动扫描」，App 自己去翻手机里的 PDF、EPUB、TXT、MD，按书名自动归类排好，不用你挑文件夹。\n" +
+                                "安卓 11 起系统不让 App 随便读别人放的文档：先点「开全盘权限」，在系统页里打开开关，回来再扫一次就全了。",
                             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(10.dp))
-                        Button(onClick = onAddBookFolder) { Text("添加书籍文件夹") }
+                        Button(onClick = { vm.scanBooks() }) { Text("自动扫描") }
                         Spacer(Modifier.height(6.dp))
-                        Text("支持 PDF / EPUB / TXT / MD / HTML 直接读；mobi、azw3、cbz、djvu、chm 会列出来但打不开", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (!vm.allFilesGranted()) {
+                            OutlinedButton(onClick = { vm.requestAllFiles() }) { Text("开全盘权限（推荐）") }
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        TextButton(onClick = onAddBookFolder) { Text("也可以只指定一个文件夹", fontSize = 11.sp) }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "支持 PDF / EPUB / TXT / MD / HTML 直接读；mobi、azw3、cbz、djvu、chm 会列出来但打不开",
+                            fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     } else {
                         Text("这里还是空的", fontSize = 14.sp)
                         Text("点“扫描本地”把手机里的音视频收进来", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -454,6 +481,28 @@ private fun LibraryScreen(vm: AppViewModel, onAddBookFolder: () -> Unit) {
             }
         } else {
             LazyColumn(Modifier.fillMaxSize()) {
+                // 书架在「全部」视图下按自动归类分组显示：同主题/同系列的书排在一起，组头写分类名。
+                // 真目录名、格式另有 chip 可切，用户不用手动建分类。
+                if (isBook && (vm.catDim == "all" || vm.catValue.isBlank())) {
+                    list.groupBy { it.album.ifBlank { "未分类" } }.forEach { (group, books) ->
+                        item(key = "g_$group") {
+                            Text(
+                                group + " · ${books.size} 本",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                                    .padding(horizontal = 16.dp, vertical = 5.dp)
+                            )
+                        }
+                        items(books, key = { it.id }) { m ->
+                            BookRow(vm, m) { vm.openBook(m) }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
+                        }
+                    }
+                    item { Spacer(Modifier.height(12.dp)) }
+                } else {
                 itemsIndexed(list, key = { _, it -> it.id }) { index, m ->
                     if (isBook) {
                         BookRow(vm, m) { vm.openBook(m) }
@@ -471,6 +520,7 @@ private fun LibraryScreen(vm: AppViewModel, onAddBookFolder: () -> Unit) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
                 }
                 item { Spacer(Modifier.height(12.dp)) }
+                }
             }
         }
     }

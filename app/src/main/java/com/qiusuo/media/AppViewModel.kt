@@ -26,6 +26,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.qiusuo.media.data.BookFiles
+import com.qiusuo.media.data.BookScanner
 import com.qiusuo.media.data.Category
 import com.qiusuo.media.data.MediaDb
 import com.qiusuo.media.data.MediaItem
@@ -103,6 +104,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 目录里点了「建议检索词」后要带进搜索框的词。 */
     var bookSearchSeed by mutableStateOf("")
     var bookScanMsg by mutableStateOf("")
+    var bookScanning by mutableStateOf(false)
 
     fun openBook(item: MediaItem) {
         // 看书的时候别让视频在后台继续出声
@@ -175,7 +177,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 书架：本地书 + 已删除校验（书籍不会被音视频那套「文件没了」清理带走，所以这里按需过滤）。 */
     fun bookList(): List<MediaItem> {
         var list = items.filter { it.kind == BookPolicy.KIND_BOOK }
-        if (catDim != "all" && catValue.isNotEmpty() && catDim == "folder") list = list.filter { it.folder == catValue }
+        if (catDim != "all" && catValue.isNotEmpty()) {
+            list = when (catDim) {
+                "folder" -> list.filter { it.folder == catValue }
+                "group" -> list.filter { it.album == catValue }
+                "format" -> list.filter { it.container.equals(catValue, true) }
+                else -> list
+            }
+        }
         if (searchQuery.isNotBlank()) list = list.filter { MediaClassifyPolicy.matchesAll(it.searchBlob, searchQuery) }
         list = when (sortBy) {
             SortBy.NAME -> list.sortedBy { it.title.lowercase() }
@@ -375,8 +384,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val n = Scanner.scan(getApplication()) { msg -> scanMsg = msg }
                 scanMsg = ""
                 Prefs.lastScanAt = System.currentTimeMillis()
-                // 电子书不走 MediaStore（Android 13+ 没权限读文档），走用户授权过的文件夹
-                val books = rescanBookTrees()
+                // 电子书：先自动翻手机里的文档，再补扫用户手动授权过的文件夹（两条路合并去重）
+                val booksAuto = withContext(Dispatchers.IO) {
+                    runCatching { BookScanner.autoScan(getApplication()) { m -> bookScanMsg = m } }
+                        .getOrDefault(emptyList<MediaItem>())
+                }
+                val booksFresh = dedupeNewBooks(booksAuto)
+                if (booksFresh.isNotEmpty()) withContext(Dispatchers.IO) { db.upsertAll(booksFresh) }
+                val booksTree = rescanBookTrees()
+                bookScanMsg = ""
+                val books = booksFresh.size + booksTree
                 toast = if (books > 0) "扫描完成：音视频 $n 个，电子书 $books 本" else "扫描完成，共 $n 个媒体文件"
                 refresh()
             } catch (e: Exception) {
@@ -386,6 +403,82 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    /**
+     * 自动扫描会给出 file:// 路径，之前手选文件夹收进来的是 content://（document）路径，
+     * 同一个书在数据库里 path 不同就会被收成两条。这里按「书名＋大小」认同一本，库里已有的跳过。
+     */
+    private fun dedupeNewBooks(found: List<MediaItem>): List<MediaItem> {
+        if (found.isEmpty()) return found
+        val have = items.filter { it.kind == BookPolicy.KIND_BOOK }
+            .map { it.title.lowercase() + "|" + it.size }.toSet()
+        val seen = HashSet<String>()
+        return found.filter { m ->
+            val k = m.title.lowercase() + "|" + m.size
+            !have.contains(k) && seen.add(k)
+        }
+    }
+
+    /** 只扫书：自动翻手机里的 PDF/EPUB/TXT，不用手选文件夹。 */
+    fun scanBooks() {
+        if (bookScanning) return
+        bookScanning = true
+        viewModelScope.launch {
+            try {
+                val app = getApplication<Application>()
+                bookScanMsg = "正在翻手机里的书…"
+                val auto = withContext(Dispatchers.IO) {
+                    runCatching { BookScanner.autoScan(app) { m -> bookScanMsg = m } }
+                        .getOrDefault(emptyList<MediaItem>())
+                }
+                val fresh = dedupeNewBooks(auto)
+                if (fresh.isNotEmpty()) withContext(Dispatchers.IO) { db.upsertAll(fresh) }
+                val tree = rescanBookTrees()
+                bookScanMsg = ""
+                val all = BookScanner.hasAllFilesAccess(app)
+                toast = when {
+                    fresh.size + tree == 0 && !all -> "没扫到书：安卓 13 起不给全盘权限就读不到别人的文档，点「开全盘权限」后我再扫一遍"
+                    fresh.size + tree == 0 -> "扫完了，手机里没找到 PDF / EPUB / TXT"
+                    !all -> "扫到 ${fresh.size + tree} 本（没全盘权限，只扫到系统索引里那部分）"
+                    else -> "扫到 ${fresh.size + tree} 本"
+                }
+                refresh()
+            } catch (e: Exception) {
+                toast = "扫书失败：${e.message}"
+            } finally {
+                bookScanning = false
+            }
+        }
+    }
+
+    /** 安卓 11 起读别人的文档要「所有文件访问」：跳系统页让用户开一次，之后全自动。 */
+    fun requestAllFiles() {
+        val app = getApplication<Application>()
+        if (Build.VERSION.SDK_INT >= 30) {
+            val ok = runCatching {
+                app.startActivity(
+                    android.content.Intent(
+                        android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        android.net.Uri.parse("package:${app.packageName}")
+                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                true
+            }.getOrDefault(false)
+            if (!ok) {
+                runCatching {
+                    app.startActivity(
+                        android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }
+            toast = "在系统页里打开「允许访问所有文件」，回来点「自动扫描」"
+        } else {
+            toast = "安卓 10 及以下给一次存储权限就行，回来点「自动扫描」"
+        }
+    }
+
+    fun allFilesGranted(): Boolean = BookScanner.hasAllFilesAccess(getApplication())
 
     fun notify(msg: String) { toast = msg }
     fun clearToast() { toast = "" }
@@ -423,6 +516,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val base = items.filter { it.kind == kindTab && OnlineRecordPolicy.belongsToLocalLibrary(it.sourceType) }
         val out = mutableListOf(Category("all", ""))
         if (kindTab == 3) {
+            // 书籍先按「自动归类」分组（按书名猜主题 / 目录名），再按真实目录、格式
+            base.map { it.album }.filter { it.isNotBlank() }.distinct().sorted().forEach { out.add(Category("group", it)) }
             base.map { it.folder }.filter { it.isNotBlank() }.distinct().sorted().forEach { out.add(Category("folder", it)) }
             base.map { it.container }.filter { it.isNotBlank() }.distinct().sorted().forEach { out.add(Category("format", it)) }
             return out
@@ -877,25 +972,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * 上一集：**一律真的切到前一条**，不再按「已播 3 秒就回本集开头」那套。
+     * 以前播过 3 秒点上一集只是把当前这集拉回片头，用户看到的就是「我在第 3 集想回第 2 集，
+     * 结果只跳到第 3 集片头」。回本集开头交给进度条/后退 10 秒，切集按钮只干切集的事。
+     */
     fun previous() {
         if (sleepAtTrackEnd) { sleepAtTrackEnd = false; sleepStopId = -1L }
         if (usingVlc) {
-            if ((vlc?.positionMs() ?: 0L) > 3000L) {
-                vlc?.seekTo(0L)
-                return
-            }
             val q = queueItems
             if (q.isEmpty()) return
+            if (q.size == 1) {
+                vlc?.seekTo(0L)
+                toast = "播放列表只有这一条，已回到片头"
+                return
+            }
             playFrom(q, (vlcIndex - 1 + q.size) % q.size)
             return
         }
         val c = controller ?: return
         val count = c.mediaItemCount
         if (count <= 0) return
-        // 播了 3 秒以上先回本首开头；否则真的切上一首（单曲循环下也不被循环模式卡住）
-        if (c.currentPosition > 3000L) { c.seekTo(0L); return }
         val idx = c.currentMediaItemIndex.coerceIn(0, count - 1)
-        val prev = if (idx > 0) idx - 1 else if (playMode == PlayMode.ORDER) 0 else count - 1
+        if (count == 1) {
+            c.seekTo(0L)
+            toast = "播放列表只有这一条，已回到片头"
+            return
+        }
+        // 已经是第一条：顺序播放没有「前一条」，给个明确提示，别默默拉回片头让人以为点了没反应
+        if (idx == 0 && playMode == PlayMode.ORDER) {
+            c.seekTo(0L)
+            toast = "这已是第一条"
+            return
+        }
+        val prev = if (idx > 0) idx - 1 else count - 1
         c.seekTo(prev, 0L)
     }
 
