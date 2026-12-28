@@ -1,0 +1,36 @@
+name: apply-overlay-1.12.5
+
+on:
+  push:
+    paths:
+      - '.overlay/apply-1.12.5.txt'
+      - '.github/workflows/apply-1.12.5.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: fetch overlay
+        run: |
+          set -eux
+          U=$(head -1 .overlay/apply-1.12.5.txt)
+          for try in 1 2 3 4 5 6; do
+            curl -fL --connect-timeout 20 --max-time 300 -o /tmp/src.zip "$U" && [ -s /tmp/src.zip ] && break || sleep 8
+          done
+          test -s /tmp/src.zip
+          echo "92abc1ddb58b886586bc2da79d3ac070ef5f337bacca029fd75a8a169012e69a  /tmp/src.zip" | sha256sum -c -
+      - name: unzip and push
+        run: |
+          set -eux
+          unzip -oq /tmp/src.zip
+          git config user.name "qiusuo-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A
+          git commit -m "src: 1.12.5 电子书自动扫描按名称归类 + previous 真切前集" || echo nothing
+          git push
