@@ -419,7 +419,7 @@ private fun LibraryScreen(vm: AppViewModel, onAddBookFolder: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             if (isBook) {
                 Text(
-                    vm.bookScanMsg.ifBlank { "${list.size} 本 · 点书名开始读" },
+                    vm.bookScanMsg.ifBlank { "${list.size} 本 · 点书名开始读 · 左滑可移除" },
                     fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.weight(1f))
@@ -526,14 +526,49 @@ private fun LibraryScreen(vm: AppViewModel, onAddBookFolder: () -> Unit) {
     }
 }
 
-/** 书架一行：类型徽标 + 书名 + 文件夹/大小/阅读进度。 */
+/**
+ * 书架一行：类型徽标 + 书名 + 文件夹/大小/阅读进度。
+ * 左滑可移除（与音视频一致）：书只从书架撤这条记录，手机里的原文件不动，所以不走系统删除弹窗。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BookRow(vm: AppViewModel, m: MediaItem, onClick: () -> Unit) {
+    val canDel = com.qiusuo.media.domain.MediaDeletePolicy.canDelete(m.kind, m.sourceType)
+    if (!canDel) {
+        BookRowContent(vm, m, onClick)
+        return
+    }
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { v ->
+            if (v == SwipeToDismissBoxValue.EndToStart) vm.askDelete(m)
+            false
+        }
+    )
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        backgroundContent = {
+            Box(
+                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.error).padding(horizontal = 22.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Text("移除", color = MaterialTheme.colorScheme.onError, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    ) {
+        BookRowContent(vm, m, onClick)
+    }
+}
+
+@Composable
+private fun BookRowContent(vm: AppViewModel, m: MediaItem, onClick: () -> Unit) {
     val typeLabel = com.qiusuo.media.domain.BookPolicy.typeLabel(m.title + "." + m.container)
     val canOpen = com.qiusuo.media.domain.BookPolicy.canOpen(m.title + "." + m.container)
     val pct = if (m.lastPositionMs > 0) "· 读过" else ""
     Row(
-        Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().clickable { onClick() }
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -1424,14 +1459,17 @@ fun fmtDuration(ms: Long): String {
 /** 删除确认弹窗：按条目来源显示不同后果（本地音乐文件 / 离线缓存文件 / 在线记录）。 */
 @Composable
 private fun DeleteConfirmDialog(item: MediaItem, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    val isBook = item.kind == com.qiusuo.media.domain.BookPolicy.KIND_BOOK
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("删除《${item.title}》？", fontSize = 15.sp) },
+        title = { Text(if (isBook) "从书架移除《${item.title}》？" else "删除《${item.title}》？", fontSize = 15.sp) },
         text = {
             Column {
-                val src = when (item.sourceType) {
-                    1 -> "本地音乐文件"
-                    2 -> "离线缓存文件"
+                val src = when {
+                    isBook -> "书架上的文档（手机里的文件不动）"
+                    item.kind == 2 -> "本地视频文件"
+                    item.sourceType == 1 -> "本地音乐文件"
+                    item.sourceType == 2 -> "离线缓存文件"
                     else -> "在线播放记录"
                 }
                 Text("类型：$src", fontSize = 12.sp)
@@ -1449,7 +1487,7 @@ private fun DeleteConfirmDialog(item: MediaItem, onDismiss: () -> Unit, onConfir
                 )
             }
         },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("删除", color = MaterialTheme.colorScheme.primary) } },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(if (item.kind == com.qiusuo.media.domain.BookPolicy.KIND_BOOK) "移除" else "删除", color = MaterialTheme.colorScheme.primary) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )
 }
