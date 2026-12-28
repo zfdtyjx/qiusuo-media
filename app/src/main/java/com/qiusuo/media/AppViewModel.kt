@@ -200,6 +200,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var playingId by mutableStateOf(-1L)
     var playingTitle by mutableStateOf("")
     var playingKind by mutableStateOf(0)
+    /**
+     * 从通知/系统媒体卡片点进来时，播放器（MediaController）可能还没连上（应用刚冷启动）。
+     * 以前直接 reopenCurrent 会拿到 controller=null，页面切过去了但什么都没播，看着像「点了没反应」。
+     * 这里先记下意图，等 controller 连上再补一次。
+     */
+    private var pendingReopenPlayer = false
     var isPlaying by mutableStateOf(false)
     var position by mutableStateOf(0L)
     var duration by mutableStateOf(0L)
@@ -365,6 +371,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             controller = c
             c?.addListener(listener)
             applyPlayMode(playMode, forVideo = playingKind == 2)
+            if (pendingReopenPlayer && c != null) {
+                pendingReopenPlayer = false
+                runCatching { reopenCurrent() }
+            }
         }, ContextCompat.getMainExecutor(app))
         startTicker()
         if (Prefs.autoCheckUpdate) viewModelScope.launch { checkUpdate(manual = false) }
@@ -775,6 +785,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return fresh
     }
 
+    /**
+     * 换了一条（上一集/下一集/自动连播）就把 A-B 复读清掉。
+     * 不清的话：在第 3 集设的 A/B 点会套到第 4 集，播到第 4 集的 B 点时间就莫名跳回去，
+     * 表现是「新的一集看几秒就自己往回跳」。对标 MX Player，换片即复位。
+     */
+    private fun resetABIfSwitchingTo(id: Long) {
+        if (id == playingId) return
+        if (abStage != ABRepeatPolicy.STAGE_OFF || abA != 0L || abB != 0L) {
+            abStage = ABRepeatPolicy.STAGE_OFF
+            abA = 0L
+            abB = 0L
+        }
+    }
+
     private fun startExo(list: List<MediaItem>, index: Int) {
         val c = controller ?: run { toast = "播放器还没连上，稍后再试"; return }
         if (usingVlc) {
@@ -782,6 +806,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { vlc?.stop() }
         }
         val item = list[index]
+        resetABIfSwitchingTo(item.id)
         refreshSkipMarks(item)
         val startPos = ResumePolicy.resumePosition(item.sourceType, item.lastPositionMs, item.durationMs)
         val mediaItems = list.map { toMedia3(it) }
@@ -799,6 +824,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun startVlc(list: List<MediaItem>, index: Int) {
         val item = list[index]
+        resetABIfSwitchingTo(item.id)
         refreshSkipMarks(item)
         usingVlc = true
         videoAspect = 0f
@@ -1075,7 +1101,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (!isVideo) { openNowPlaying(); return }
         if (!usingVlc) {
             val c = controller
-            if (c != null && c.playbackState == Player.STATE_ENDED && queueItems.isNotEmpty()) {
+            if (c == null) {
+                // 播放服务还没连上（冷启动点通知最常见）：记下来，等连上再回到播放页并续播
+                pendingReopenPlayer = true
+                showVideo = true
+                return
+            }
+            if (c.playbackState == Player.STATE_ENDED && queueItems.isNotEmpty()) {
                 val idx = queueItems.indexOfFirst { it.id == playingId }.coerceAtLeast(0)
                 playFrom(queueItems, idx)
             }
@@ -2081,12 +2113,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         s.replace(Regex("[\\\\/:*?\"<>|]"), "_").take(80).ifBlank { "media" }
 
     override fun onCleared() {
+        // 这里是主线程：以前直接 db.updatePosition 写 SQLite，库大或机器忙时会卡住退出/转场（ANR 边缘）。
+        // 改成抓完进度就丢到后台线程写，写的是同一个 .part 之外的普通行，不会影响退出。
         runCatching {
             val id = playingId
             if (id > 0) {
                 val pos = if (usingVlc) (vlc?.positionMs() ?: 0L) else (controller?.currentPosition ?: 0L)
                 val dur = if (usingVlc) (vlc?.durationMs() ?: 0L) else (controller?.duration ?: 0L)
-                db.updatePosition(id, ResumePolicy.positionToSave(pos, dur))
+                val toSave = ResumePolicy.positionToSave(pos, dur)
+                Thread { runCatching { db.updatePosition(id, toSave) } }.start()
             }
         }
         super.onCleared()

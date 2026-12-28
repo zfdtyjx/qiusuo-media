@@ -57,7 +57,7 @@ public final class MediaClassifyPolicy {
 
     public static boolean isLossless(String name) {
         if (name == null) return false;
-        String s = name.trim().toLowerCase();
+        String s = name.trim().toLowerCase(java.util.Locale.ROOT);
         switch (s) {
             case "flac": case "wav": case "wave": case "ape": case "alac":
             case "aiff": case "aif": case "dsf": case "dff": case "dsd":
@@ -70,7 +70,7 @@ public final class MediaClassifyPolicy {
 
     public static boolean isLossy(String name) {
         if (name == null) return false;
-        String s = name.trim().toLowerCase();
+        String s = name.trim().toLowerCase(java.util.Locale.ROOT);
         switch (s) {
             case "mp3": case "aac": case "m4a": case "ogg": case "opus": case "vorbis":
             case "wma": case "ac3": case "amr": case "mp2":
@@ -95,7 +95,7 @@ public final class MediaClassifyPolicy {
         String name = baseNameOf(fileName);
         int dot = name.lastIndexOf('.');
         if (dot < 0) return "";
-        String tag = name.substring(dot + 1).toLowerCase();
+        String tag = name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
         switch (tag) {
             case "zh": case "chi": case "zho": case "chs": case "gb": case "cn": case "sc": case "zh-cn": case "zh-hans":
                 return "zh";
@@ -124,7 +124,7 @@ public final class MediaClassifyPolicy {
 
     public static String normalize(String text) {
         if (text == null) return "";
-        String s = text.trim().toLowerCase();
+        String s = text.trim().toLowerCase(java.util.Locale.ROOT);
         StringBuilder sb = new StringBuilder(s.length() * 2);
         boolean lastSpace = true;
         for (int i = 0; i < s.length(); i++) {
@@ -203,6 +203,6 @@ public final class MediaClassifyPolicy {
         if (slash >= 0) name = name.substring(slash + 1);
         int dot = name.lastIndexOf('.');
         if (dot < 0 || dot == name.length() - 1) return "";
-        return name.substring(dot + 1).toLowerCase();
+        return name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
     }
 }

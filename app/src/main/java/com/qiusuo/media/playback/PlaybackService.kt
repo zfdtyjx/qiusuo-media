@@ -3,9 +3,11 @@ package com.qiusuo.media.playback
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -21,6 +23,7 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 /** 统一播放服务：音乐与视频共用一个 ExoPlayer + MediaSession，支持后台播放/通知栏/耳机控制。 */
+@OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null

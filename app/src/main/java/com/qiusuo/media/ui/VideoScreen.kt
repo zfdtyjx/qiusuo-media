@@ -64,6 +64,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import org.videolan.libvlc.util.VLCVideoLayout
@@ -91,6 +93,7 @@ import kotlin.math.roundToInt
  * 左侧竖滑=亮度、右侧竖滑=音量、横滑=快进快退（松手才跳）、双击=播放/暂停。
  * 画面比例：适应/铺满/裁剪（ExoPlayer resizeMode）；A-B 复读、睡眠定时与音乐页共用一套 VM 状态。
  */
+@OptIn(UnstableApi::class)
 @Composable
 fun VideoScreen(vm: AppViewModel, onOpenQueue: (() -> Unit)? = null) {
     BackHandler { vm.closeVideo() }

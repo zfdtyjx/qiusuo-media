@@ -18,7 +18,7 @@ public final class WebOverlayPolicy {
 
     public static boolean isHttps(String url) {
         if (url == null) return false;
-        String u = url.trim().toLowerCase();
+        String u = url.trim().toLowerCase(java.util.Locale.ROOT);
         return u.startsWith("https://") && u.length() > "https://".length();
     }
 
@@ -34,7 +34,7 @@ public final class WebOverlayPolicy {
     public static boolean hasForbiddenContent(String text) {
         if (text == null) return false;
         if (text.contains("..")) return true;
-        String t = text.toLowerCase();
+        String t = text.toLowerCase(java.util.Locale.ROOT);
         return t.contains("file://") || t.contains("javascript:") || t.contains("content://");
     }
 
@@ -114,7 +114,7 @@ public final class WebOverlayPolicy {
     /** 资源源 API 地址只允许 https 且必须是 archive.org 或其子域（防清单被改成任意站点）。 */
     public static boolean isAllowedArchiveUrl(String url) {
         if (!isHttps(url)) return false;
-        String u = url.trim().toLowerCase();
+        String u = url.trim().toLowerCase(java.util.Locale.ROOT);
         String rest = u.substring("https://".length());
         int slash = rest.indexOf('/');
         String host = slash < 0 ? rest : rest.substring(0, slash);

@@ -75,7 +75,7 @@ public final class MediaDecodePolicy {
 
     public static String normalizeVideoCodec(String raw) {
         if (raw == null) return "";
-        String s = raw.trim().toLowerCase();
+        String s = raw.trim().toLowerCase(java.util.Locale.ROOT);
         if (s.length() == 0) return "";
         if (s.startsWith("v_")) s = s.substring(2);
         if (s.startsWith("avc") || s.startsWith("h264") || s.startsWith("h.264") || s.startsWith("x264") || s.startsWith("mpeg4/iso/avc")) return "H264";
@@ -90,7 +90,7 @@ public final class MediaDecodePolicy {
         if (s.startsWith("rv30") || s.startsWith("rv40") || s.startsWith("realvideo")) return "REAL_VIDEO";
         if (s.startsWith("msmpeg4")) return "MSMPEG4";
         if (s.startsWith("mjpeg") || s.startsWith("m-jpeg")) return "MJPEG";
-        return s.toUpperCase();
+        return s.toUpperCase(java.util.Locale.ROOT);
     }
 
     public static boolean exoVideoCodecSupported(String normalized) {
@@ -106,7 +106,7 @@ public final class MediaDecodePolicy {
 
     public static String normalizeAudioCodec(String raw) {
         if (raw == null) return "";
-        String s = raw.trim().toLowerCase();
+        String s = raw.trim().toLowerCase(java.util.Locale.ROOT);
         if (s.length() == 0) return "";
         if (s.startsWith("a_")) s = s.substring(2);
         if (s.startsWith("aac") || s.startsWith("mp4a") || s.startsWith("aac_latm")) return "AAC";
@@ -123,7 +123,7 @@ public final class MediaDecodePolicy {
         if (s.startsWith("wma") || s.startsWith("wmav")) return "WMA";
         if (s.startsWith("ape") || s.startsWith("monkey")) return "APE";
         if (s.startsWith("dsd") || s.startsWith("dsf")) return "DSD";
-        return s.toUpperCase();
+        return s.toUpperCase(java.util.Locale.ROOT);
     }
 
     public static boolean exoAudioCodecSupported(String normalized) {
@@ -139,7 +139,7 @@ public final class MediaDecodePolicy {
 
     public static String normalizeSubtitle(String raw) {
         if (raw == null) return "";
-        String s = raw.trim().toLowerCase();
+        String s = raw.trim().toLowerCase(java.util.Locale.ROOT);
         if (s.length() == 0) return "";
         if (s.contains("pgs")) return "PGS";
         if (s.contains("vobsub") || s.contains("dvd_subtitle")) return "VOBSUB";
@@ -149,7 +149,7 @@ public final class MediaDecodePolicy {
         if (s.contains("ttml")) return "TTML";
         if (s.contains("srt") || s.contains("subrip")) return "SRT";
         if (s.contains("mov_text") || s.contains("tx3g")) return "MOV_TEXT";
-        return s.toUpperCase();
+        return s.toUpperCase(java.util.Locale.ROOT);
     }
 
     public static boolean isImageSubtitle(String format) {
@@ -175,7 +175,7 @@ public final class MediaDecodePolicy {
     /** 把数据库里的引擎标记归一化：只认 EXO，其余（VLC / 1.0.0 的旧 MPV 标记）都按 VLC 处理。 */
     public static String engineOf(String raw) {
         if (raw == null) return ENGINE_EXO;
-        String e = raw.trim().toUpperCase();
+        String e = raw.trim().toUpperCase(java.util.Locale.ROOT);
         if (e.length() == 0) return ENGINE_EXO;
         if (ENGINE_VLC.equals(e) || LEGACY_MPV.equals(e)) return ENGINE_VLC;
         if (ENGINE_EXO.equals(e)) return ENGINE_EXO;
@@ -221,6 +221,6 @@ public final class MediaDecodePolicy {
         if (slash >= 0) name = name.substring(slash + 1);
         int dot = name.lastIndexOf('.');
         if (dot < 0 || dot == name.length() - 1) return "";
-        return name.substring(dot + 1).toLowerCase();
+        return name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
     }
 }

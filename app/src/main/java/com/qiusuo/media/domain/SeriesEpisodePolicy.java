@@ -162,7 +162,7 @@ public final class SeriesEpisodePolicy {
         // 4 位以上才动，避免误伤「庆余年2」「长安12时辰」这种名字里带短数字的。
         t = t.replaceAll("(?:^|[\\s_\\-.])(\\d{4,})(?=[\\s_\\-.]|$)", " ");
         t = t.replaceAll("[\\s_\\-.·、,，。:：;；!！?？\"'“”‘’《》<>\\[\\]()【】]+", "");
-        return t.toLowerCase();
+        return t.toLowerCase(java.util.Locale.ROOT);
     }
 
     /** 中文数字（十二 / 二十一 / 一百零三）转 int，认不出返回 0。 */

@@ -266,7 +266,7 @@ fun AppRoot(vm: AppViewModel) {
 private fun HomeScreen(vm: AppViewModel, onGoLibrary: () -> Unit, onGoOnline: () -> Unit, onOpenCache: () -> Unit) {
     val videos = vm.count(2)
     val audios = vm.count(1)
-    val recents = (vm.recents(2) + vm.recents(1)).sortedByDescending { it.lastPlayed }.take(12)
+    val recents = remember(vm.items) { (vm.recents(2) + vm.recents(1)).sortedByDescending { it.lastPlayed }.take(12) }
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         item {
@@ -371,7 +371,11 @@ private fun ContinueCard(m: MediaItem, onClick: () -> Unit) {
 @Composable
 private fun LibraryScreen(vm: AppViewModel, onAddBookFolder: () -> Unit) {
     val isBook = vm.kindTab == 3
-    val list = if (isBook) vm.bookList() else vm.libraryList()
+    // 以前这里是直接调 vm.libraryList()：每次重组都把全库（几千条）过滤+排序一遍，
+    // 大库滚动、搜索时都会卡。现在按「库内容/分类/搜索词/排序」缓存住，只有这些变了才重算。
+    val list = remember(vm.items, vm.kindTab, vm.catDim, vm.catValue, vm.searchQuery, vm.sortBy) {
+        if (isBook) vm.bookList() else vm.libraryList()
+    }
     var sortMenu by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
@@ -1496,7 +1500,7 @@ private fun DeleteConfirmDialog(item: MediaItem, onDismiss: () -> Unit, onConfir
 @Composable
 private fun FavoritesScreen(vm: AppViewModel, onBack: () -> Unit) {
     BackHandler { onBack() }
-    val list = (vm.favorites(2) + vm.favorites(1)).sortedByDescending { it.lastPlayed }
+    val list = remember(vm.items) { (vm.favorites(2) + vm.favorites(1)).sortedByDescending { it.lastPlayed } }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
