@@ -14,8 +14,8 @@ android {
         applicationId = "com.qiusuo.media"
         minSdk = 24
         targetSdk = 35
-        versionCode = 30
-        versionName = "1.10.1"
+        versionCode = 31
+        versionName = "1.11.0"
         ndk {
             // 只打 arm64-v8a：libvlc 每个 ABI 的 so 就有 38~43MB，双 ABI 合计约 103MB 超过 GitHub 单文件 100MB 上限；
             // 现在的安卓手机基本都是 arm64。确有 32 位老机需求时，自行加回 "armeabi-v7a" 并改用 GitHub Release 附件分发。
@@ -64,6 +64,8 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
+    // 电子书：用系统「打开文件夹」授权后遍历目录树（Android 13+ 读 PDF/EPUB 这类非媒体文件只能走 SAF）
+    implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")

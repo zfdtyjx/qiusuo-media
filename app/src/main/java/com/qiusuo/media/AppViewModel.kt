@@ -25,6 +25,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.qiusuo.media.data.BookFiles
 import com.qiusuo.media.data.Category
 import com.qiusuo.media.data.MediaDb
 import com.qiusuo.media.data.MediaItem
@@ -33,6 +34,7 @@ import com.qiusuo.media.data.PlayMode
 import com.qiusuo.media.data.Scanner
 import com.qiusuo.media.data.SortBy
 import com.qiusuo.media.domain.ABRepeatPolicy
+import com.qiusuo.media.domain.BookPolicy
 import com.qiusuo.media.domain.AspectRatioPolicy
 import com.qiusuo.media.domain.AudioEffectPolicy
 import com.qiusuo.media.domain.CacheDownloadPolicy
@@ -90,6 +92,95 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     var scanning by mutableStateOf(false)
     var scanMsg by mutableStateOf("")
     var toast by mutableStateOf("")
+
+    // ---------- 电子书 ----------
+    /** 正在看的书（null = 没开阅读器）；开着的时候全屏盖在上面。 */
+    var readingBook by mutableStateOf<MediaItem?>(null)
+    /** 目录里点了「建议检索词」后要带进搜索框的词。 */
+    var bookSearchSeed by mutableStateOf("")
+    var bookScanMsg by mutableStateOf("")
+
+    fun openBook(item: MediaItem) {
+        // 看书的时候别让视频在后台继续出声
+        if (playingKind == 2 && isPlaying) runCatching { pauseVideoOnBackground() }
+        readingBook = item
+    }
+    fun closeBook() { readingBook = null }
+
+    /**
+     * 阅读进度：纯文本/EPUB 存「章序号 × 100 万」，PDF 存页码；退出阅读器与切章/翻页时写。
+     * 内存里那条一起改，书架上的百分比立刻跟上，不用整库重读。
+     */
+    fun saveBookProgress(id: Long, position: Long, force: Boolean) {
+        if (id <= 0) return
+        viewModelScope.launch(Dispatchers.IO) { runCatching { db.updatePosition(id, position) } }
+        items = items.map { if (it.id == id) it.copy(lastPositionMs = position) else it }
+    }
+
+    /**
+     * 用户用系统文件选择器挑了一个文件夹：把这棵树记下来（重启后还有效），
+     * 立刻扫描并把书收进媒体库（kind=3）。
+     */
+    fun addBookFolder(treeUri: android.net.Uri) {
+        val app = getApplication<Application>()
+        runCatching {
+            app.contentResolver.takePersistableUriPermission(
+                treeUri,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+        Prefs.addBookTree(treeUri.toString())
+        viewModelScope.launch {
+            bookScanMsg = "正在找书…"
+            val found = withContext(Dispatchers.IO) {
+                runCatching { BookFiles.scanTree(app, treeUri) { m -> bookScanMsg = m } }
+                    .getOrDefault(emptyList<MediaItem>())
+            }
+            bookScanMsg = ""
+            if (found.isEmpty()) {
+                toast = "这个文件夹里没找到 PDF / EPUB / TXT"
+                return@launch
+            }
+            withContext(Dispatchers.IO) { db.upsertAll(found) }
+            toast = "收进来 ${found.size} 本（含 epub/pdf/txt，其它格式也会列出来）"
+            refresh()
+        }
+    }
+
+    /** 「重新扫描本地」时把已授权的书籍文件夹一起重扫，用户新放进去的书不用再授权一次。 */
+    private suspend fun rescanBookTrees(): Int {
+        val app = getApplication<Application>()
+        val trees = Prefs.bookTrees
+        if (trees.isEmpty()) return 0
+        var total = 0
+        trees.forEach { t ->
+            val uri = runCatching { android.net.Uri.parse(t) }.getOrNull() ?: return@forEach
+            val found = withContext(Dispatchers.IO) {
+                runCatching { BookFiles.scanTree(app, uri) { m -> bookScanMsg = m } }
+                    .getOrDefault(emptyList<MediaItem>())
+            }
+            if (found.isNotEmpty()) {
+                withContext(Dispatchers.IO) { db.upsertAll(found) }
+                total += found.size
+            }
+        }
+        bookScanMsg = ""
+        return total
+    }
+
+    /** 书架：本地书 + 已删除校验（书籍不会被音视频那套「文件没了」清理带走，所以这里按需过滤）。 */
+    fun bookList(): List<MediaItem> {
+        var list = items.filter { it.kind == BookPolicy.KIND_BOOK }
+        if (catDim != "all" && catValue.isNotEmpty() && catDim == "folder") list = list.filter { it.folder == catValue }
+        if (searchQuery.isNotBlank()) list = list.filter { MediaClassifyPolicy.matchesAll(it.searchBlob, searchQuery) }
+        list = when (sortBy) {
+            SortBy.NAME -> list.sortedBy { it.title.lowercase() }
+            SortBy.SIZE -> list.sortedByDescending { it.size }
+            SortBy.PLAYED -> list.sortedByDescending { it.lastPlayed }
+            else -> list.sortedByDescending { it.id }
+        }
+        return list
+    }
 
     // ---------- 播放状态 ----------
     var controller by mutableStateOf<MediaController?>(null)
@@ -280,7 +371,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val n = Scanner.scan(getApplication()) { msg -> scanMsg = msg }
                 scanMsg = ""
                 Prefs.lastScanAt = System.currentTimeMillis()
-                toast = "扫描完成，共 $n 个媒体文件"
+                // 电子书不走 MediaStore（Android 13+ 没权限读文档），走用户授权过的文件夹
+                val books = rescanBookTrees()
+                toast = if (books > 0) "扫描完成：音视频 $n 个，电子书 $books 本" else "扫描完成，共 $n 个媒体文件"
                 refresh()
             } catch (e: Exception) {
                 toast = "扫描失败：${e.message}"
@@ -325,8 +418,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun categories(): List<Category> {
         val base = items.filter { it.kind == kindTab && OnlineRecordPolicy.belongsToLocalLibrary(it.sourceType) }
         val out = mutableListOf(Category("all", ""))
+        if (kindTab == 3) {
+            base.map { it.folder }.filter { it.isNotBlank() }.distinct().sorted().forEach { out.add(Category("folder", it)) }
+            base.map { it.container }.filter { it.isNotBlank() }.distinct().sorted().forEach { out.add(Category("format", it)) }
+            return out
+        }
         base.map { it.folder }.filter { it.isNotBlank() }.distinct().sorted().forEach { out.add(Category("folder", it)) }
-        base.map { it.durationBucket }.filter { it.isNotBlank() }.distinct().forEach { out.add(Category("duration", it)) }
+        if (kindTab != 3) base.map { it.durationBucket }.filter { it.isNotBlank() }.distinct().forEach { out.add(Category("duration", it)) }
         if (kindTab == 2) {
             base.map { it.qualityTag }.filter { it.isNotBlank() }.distinct().forEach { out.add(Category("quality", it)) }
         }
@@ -1468,6 +1566,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         pendingDelete = null
         deletingItem = item
         val app = getApplication<Application>()
+        // 电子书是 SAF 文档（系统「打开文件夹」授权来的），不能塞给 MediaStore 删：
+        // 书架上的删除只把这条记录移除，手机里的文件原样不动，想删文件去文件管理器。
+        if (item.kind == BookPolicy.KIND_BOOK) {
+            viewModelScope.launch(Dispatchers.IO) { runCatching { db.remove(item.id) } }
+            items = items.filter { it.id != item.id }
+            deletingItem = null
+            toast = "已从书架移除（文件还在手机里）"
+            return null
+        }
         return when (MediaDeletePolicy.modeOf(item.sourceType, item.path)) {
             MediaDeletePolicy.MODE_SYSTEM_REQUEST -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

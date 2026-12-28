@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Person
@@ -130,6 +131,11 @@ fun AppRoot(vm: AppViewModel) {
         vm.finishSystemDelete(res.resultCode == Activity.RESULT_OK)
     }
 
+    // 电子书：Android 13 起普通权限读不到 PDF/EPUB/TXT，只能让用户用系统文件选择器挑一个文件夹授权
+    val bookPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) vm.addBookFolder(uri)
+    }
+
     // 框架第 10 条：UI 首帧就绪握手，10 秒内调用则确认 web.json 覆盖层生效
     LaunchedEffect(Unit) { vm.appReady() }
 
@@ -169,7 +175,7 @@ fun AppRoot(vm: AppViewModel) {
         Box(Modifier.fillMaxSize().padding(pad)) {
             when (tab) {
                 0 -> HomeScreen(vm, onGoLibrary = { vm.onTabSwitch(); tab = 1 }, onGoOnline = { vm.onTabSwitch(); tab = 2 }, onOpenCache = { cacheOpen = true })
-                1 -> LibraryScreen(vm)
+                1 -> LibraryScreen(vm) { bookPicker.launch(null) }
                 2 -> OnlineScreen(vm)
                 else -> MineScreen(
                     vm,
@@ -183,6 +189,11 @@ fun AppRoot(vm: AppViewModel) {
     }
 
     if (vm.showVideo) VideoScreen(vm, onOpenQueue = { queueOpen = true })
+    // 阅读器：全屏盖在上面，返回键先关阅读器
+    vm.readingBook?.let { book ->
+        BackHandler { vm.closeBook() }
+        ReaderScreen(vm, book) { vm.closeBook() }
+    }
     if (vm.nowPlayingOpen && vm.playingKind != 2) MusicScreen(vm)
     if (settingsOpen) SettingsScreen(vm) { settingsOpen = false }
     // 播放列表是盖在最上层的一层（播放页里也能点开），返回键先关它。
@@ -353,8 +364,9 @@ private fun ContinueCard(m: MediaItem, onClick: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LibraryScreen(vm: AppViewModel) {
-    val list = vm.libraryList()
+private fun LibraryScreen(vm: AppViewModel, onAddBookFolder: () -> Unit) {
+    val isBook = vm.kindTab == 3
+    val list = if (isBook) vm.bookList() else vm.libraryList()
     var sortMenu by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
@@ -362,6 +374,8 @@ private fun LibraryScreen(vm: AppViewModel) {
             FilterChip(selected = vm.kindTab == 2, onClick = { vm.kindTab = 2; vm.catDim = "all"; vm.catValue = "" }, label = { Text("视频") })
             Spacer(Modifier.width(8.dp))
             FilterChip(selected = vm.kindTab == 1, onClick = { vm.kindTab = 1; vm.catDim = "all"; vm.catValue = "" }, label = { Text("音乐") })
+            Spacer(Modifier.width(8.dp))
+            FilterChip(selected = isBook, onClick = { vm.kindTab = 3; vm.catDim = "all"; vm.catValue = "" }, label = { Text("电子书") })
             Spacer(Modifier.weight(1f))
             Box {
                 TextButton(onClick = { sortMenu = true }) { Text("排序：${vm.sortBy.label}", fontSize = 12.sp) }
@@ -377,7 +391,12 @@ private fun LibraryScreen(vm: AppViewModel) {
             value = vm.searchQuery,
             onValueChange = { vm.searchQuery = it },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            placeholder = { Text("搜索标题、歌手、专辑、文件夹（支持中文单字）", fontSize = 12.sp) },
+            placeholder = {
+                Text(
+                    if (isBook) "搜书名、文件夹（支持中文单字）" else "搜索标题、歌手、专辑、文件夹（支持中文单字）",
+                    fontSize = 12.sp
+                )
+            },
             singleLine = true
         )
 
@@ -393,37 +412,100 @@ private fun LibraryScreen(vm: AppViewModel) {
         }
 
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("${list.size} 个 · ${vm.playMode.label} · 左滑可删", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { vm.playQueueFromCurrent() }) { Text("从头连播") }
+            if (isBook) {
+                Text(
+                    vm.bookScanMsg.ifBlank { "${list.size} 本 · 点书名开始读" },
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onAddBookFolder) { Text("添加书籍文件夹") }
+            } else {
+                Text("${list.size} 个 · ${vm.playMode.label} · 左滑可删", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = { vm.playQueueFromCurrent() }) { Text("从头连播") }
+            }
         }
 
         if (list.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("这里还是空的", fontSize = 14.sp)
-                    Text("点“扫描本地”把手机里的音视频收进来", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(10.dp))
-                    Button(onClick = { vm.scan() }) { Text("开始扫描") }
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 28.dp)) {
+                    if (isBook) {
+                        Text("还没有电子书", fontSize = 14.sp)
+                        Text(
+                            "安卓 13 以后系统不允许 App 直接翻 PDF/EPUB/TXT，只能用「挑一个文件夹」的方式授权。\n" +
+                                "把书放好（比如 Download、Documents 或自建的 Books 目录），点下面按钮选那个文件夹就行，授权一次以后都能用。",
+                            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Button(onClick = onAddBookFolder) { Text("添加书籍文件夹") }
+                        Spacer(Modifier.height(6.dp))
+                        Text("支持 PDF / EPUB / TXT / MD / HTML 直接读；mobi、azw3、cbz、djvu、chm 会列出来但打不开", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Text("这里还是空的", fontSize = 14.sp)
+                        Text("点“扫描本地”把手机里的音视频收进来", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Spacer(Modifier.height(10.dp))
+                        Button(onClick = { vm.scan() }) { Text("开始扫描") }
+                    }
                 }
             }
         } else {
             LazyColumn(Modifier.fillMaxSize()) {
                 itemsIndexed(list, key = { _, it -> it.id }) { index, m ->
-                    MediaRow(
-                        vm = vm,
-                        m = m,
-                        onClick = {
-                            vm.playFrom(list, index)
-                            if (m.kind == 2) vm.showVideo = true
-                        }
-                    )
+                    if (isBook) {
+                        BookRow(vm, m) { vm.openBook(m) }
+                    } else {
+                        MediaRow(
+                            vm = vm,
+                            m = m,
+                            onClick = {
+                                vm.playFrom(list, index)
+                                if (m.kind == 2) vm.showVideo = true
+                            }
+                        )
+                    }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
                 }
                 item { Spacer(Modifier.height(12.dp)) }
             }
         }
     }
+}
+
+/** 书架一行：类型徽标 + 书名 + 文件夹/大小/阅读进度。 */
+@Composable
+private fun BookRow(vm: AppViewModel, m: MediaItem, onClick: () -> Unit) {
+    val typeLabel = com.qiusuo.media.domain.BookPolicy.typeLabel(m.title + "." + m.container)
+    val canOpen = com.qiusuo.media.domain.BookPolicy.canOpen(m.title + "." + m.container)
+    val pct = if (m.lastPositionMs > 0) "· 读过" else ""
+    Row(
+        Modifier.fillMaxWidth().clickable { onClick() }.padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(42.dp).background(MaterialTheme.colorScheme.primaryContainer, RoundedCornerShape(10.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(typeLabel, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+            Text(m.title, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val sub = buildString {
+                append(fmtSize(m.size))
+                if (m.folder.isNotBlank()) append(" · ").append(m.folder)
+                if (!canOpen) append(" · 打不开（没内置解析器）") else append(" · ").append(typeLabel)
+                if (pct.isNotBlank()) append(" ").append(pct)
+            }
+            Text(sub, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+    }
+}
+
+private fun fmtSize(bytes: Long): String = when {
+    bytes <= 0 -> "大小未知"
+    bytes < 1024 -> "${bytes} B"
+    bytes < 1024 * 1024 -> "${bytes / 1024} KB"
+    else -> String.format(Locale.US, "%.1f MB", bytes / 1024.0 / 1024.0)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

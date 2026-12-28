@@ -42,6 +42,8 @@ object Prefs {
     const val KEY_LAST_SCAN = "last_scan_at"
     const val KEY_ASPECT_MANUAL = "aspect_manual"
     const val KEY_PLAYER_BRIGHTNESS = "player_brightness"
+    const val KEY_READER_FONT = "reader_font_sp"
+    const val KEY_BOOK_TREES = "book_trees"
 
     fun init(context: Context) {
         sp = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
@@ -88,6 +90,25 @@ object Prefs {
      * 播放页亮度（-1 = 跟随系统，0.01~1 = 用户自己滑到的值）。
      * 以前只写在窗口属性上，切下一集、重进播放页就回系统默认，亮度白调。
      */
+    /** 阅读器字号（sp）：用户调过就记住，下次打开还是这个大小。 */
+    var readerFontSp: Int
+        get() = sp.getInt(KEY_READER_FONT, 18).coerceIn(12, 32)
+        set(v) = sp.edit().putInt(KEY_READER_FONT, v.coerceIn(12, 32)).apply()
+
+    /**
+     * 授权过的书籍文件夹（SAF 目录树 URI）。
+     * Android 13 起普通权限读不到 PDF/EPUB/TXT，只能让用户自己挑文件夹授权；
+     * 记下来是为了「重新扫描本地」时能把新放进去的书一次收进来。
+     */
+    var bookTrees: Set<String>
+        get() = sp.getStringSet(KEY_BOOK_TREES, emptySet()) ?: emptySet()
+        set(v) = sp.edit().putStringSet(KEY_BOOK_TREES, v).apply()
+
+    fun addBookTree(uri: String) {
+        if (uri.isBlank()) return
+        bookTrees = bookTrees + uri
+    }
+
     var playerBrightness: Float
         get() = com.qiusuo.media.domain.ScreenBrightnessPolicy.clamp(sp.getFloat(KEY_PLAYER_BRIGHTNESS, com.qiusuo.media.domain.ScreenBrightnessPolicy.FOLLOW_SYSTEM))
         set(v) = sp.edit().putFloat(KEY_PLAYER_BRIGHTNESS, com.qiusuo.media.domain.ScreenBrightnessPolicy.clamp(v)).apply()

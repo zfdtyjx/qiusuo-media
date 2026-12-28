@@ -539,6 +539,62 @@ public class MediaDomainPolicyTest {
         check("百分比文案", ScreenBrightnessPolicy.percent(0.8f) == 80
                 && ScreenBrightnessPolicy.percent(-1f) == -1);
 
+
+        System.out.println("== BookPolicy: 电子书类型 ==");
+        check("pdf/epub/txt 都算书", BookPolicy.isBook("手册.pdf") && BookPolicy.isBook("小说.EPUB") && BookPolicy.isBook("笔记.txt"));
+        check("mobi/azw3/cbz/djvu/chm 也认得出（只是打不开）",
+                BookPolicy.isBook("a.mobi") && BookPolicy.isBook("b.azw3") && BookPolicy.isBook("c.cbz")
+                        && BookPolicy.isBook("d.djvu") && BookPolicy.isBook("e.chm"));
+        check("mp4/mp3 不能当书", !BookPolicy.isBook("movie.mp4") && !BookPolicy.isBook("song.mp3"));
+        check("能打开的类型只有 pdf/epub/txt/md/html",
+                BookPolicy.canOpen("a.pdf") && BookPolicy.canOpen("a.epub") && BookPolicy.canOpen("a.txt")
+                        && BookPolicy.canOpen("a.md") && BookPolicy.canOpen("a.html")
+                        && !BookPolicy.canOpen("a.mobi") && !BookPolicy.canOpen("a.azw3"));
+        check("类型标签", "PDF".equals(BookPolicy.typeLabel("x.pdf")) && "EPUB".equals(BookPolicy.typeLabel("x.epub"))
+                && "TXT".equals(BookPolicy.typeLabel("x.md")) && "其它".equals(BookPolicy.typeLabel("x.mobi")));
+        check("书名去掉扩展名、下划线转空格", "起重机械 检修手册".equals(BookPolicy.titleOf("起重机械_检修手册.pdf")));
+        check("没有扩展名也给出名字", "README".equals(BookPolicy.titleOf("README")));
+
+        System.out.println("== BookPolicy: 编码判断 ==");
+        check("UTF-8 BOM", "UTF-8".equals(BookPolicy.guessCharset(new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF, 'a'})));
+        check("UTF-16LE BOM", "UTF-16LE".equals(BookPolicy.guessCharset(new byte[]{(byte) 0xFF, (byte) 0xFE, 'a', 0})));
+        check("纯 ASCII 当 UTF-8", "UTF-8".equals(BookPolicy.guessCharset("hello world".getBytes())));
+        check("合法 UTF-8 中文", "UTF-8".equals(BookPolicy.guessCharset("第一章 总则".getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+        check("GBK 中文判成 GB18030", "GB18030".equals(BookPolicy.guessCharset(new byte[]{(byte) 0xB5, (byte) 0xDA, (byte) 0xD2, (byte) 0xBB, (byte) 0xD5, (byte) 0xC2})));
+        check("有效 UTF-8 校验", BookPolicy.validUtf8("中文".getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                && !BookPolicy.validUtf8(new byte[]{(byte) 0xB5, (byte) 0xDA}));
+
+        System.out.println("== BookPolicy: 章节切分 ==");
+        check("第X章 认得出", BookPolicy.isChapterLine("第一章 总则"));
+        check("第 12 节 认得出", BookPolicy.isChapterLine("  第12节 安全检查  "));
+        check("Chapter 3 认得出", BookPolicy.isChapterLine("Chapter 3 The Rigging"));
+        check("序言/前言/附录 认得出", BookPolicy.isChapterLine("序言") && BookPolicy.isChapterLine("附录A"));
+        check("正文长句不是章节", !BookPolicy.isChapterLine("这是一段很长的正文内容，讲了起重机的操作规程和注意事项，不能当成章节标题。"));
+        check("超过 40 字不算章节", !BookPolicy.isChapterLine("第一章 " + "很长很长".repeat(12)));
+
+        List<String[]> chs = BookPolicy.splitChapters("第一章 总则\n正文第一段\n第二章 检修\n正文第二段\n");
+        check("切出开头 + 2 章 = 3 项", chs.size() == 3);
+        check("第一项是开头", "开头".equals(chs.get(0)[0]));
+        check("章名正确", "第二章 检修".equals(chs.get(2)[0]));
+        check("起始偏移能定位", Integer.parseInt(chs.get(2)[1]) > 0);
+        check("空文本也给一项目录", BookPolicy.splitChapters("").size() == 1);
+
+        System.out.println("== BookPolicy: 建议检索词 ==");
+        List<String> keys = BookPolicy.suggestKeys("起重机检修手册", chs, "起重机 检修 钢丝绳 制动器 起重机 检修");
+        check("书名进建议词", keys.contains("起重机检修手册"));
+        check("章节名去掉了“第X章”前缀", keys.contains("总则") && keys.contains("检修"));
+        check("最多 12 个", keys.size() <= 12);
+        check("没有重复词", keys.size() == new java.util.LinkedHashSet<>(keys).size());
+        check("取第一分句", "安全检查".equals(BookPolicy.firstClause("安全检查 与 维护")));
+
+        System.out.println("== BookPolicy: 进度与片段 ==");
+        check("进度百分比", BookPolicy.percent(50, 200) == 25 && BookPolicy.percent(0, 100) == 0 && BookPolicy.percent(100, 100) == 100);
+        check("总数 0 时不除零", BookPolicy.percent(5, 0) == 0);
+        check("章节索引夹住越界", BookPolicy.chapterIndex(9, 3) == 2 && BookPolicy.chapterIndex(-1, 3) == 0);
+        String snip = BookPolicy.snippet("前面一段话 命中关键词 后面一段话", 7, 6);
+        check("片段带省略号且压掉换行", snip.startsWith("…") || snip.endsWith("…"));
+        check("分块数向上取整", BookPolicy.chunkCount(10000, 3000) == 4 && BookPolicy.chunkCount(0, 3000) == 0);
+
         System.out.println("== 结果：通过 " + passed + "，失败 " + failed + " ==");
         if (failed > 0) System.exit(1);
     }

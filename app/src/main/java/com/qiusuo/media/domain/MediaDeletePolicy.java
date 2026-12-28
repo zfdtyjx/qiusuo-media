@@ -56,6 +56,8 @@ public final class MediaDeletePolicy {
 
     /** 删除确认弹窗里的后果提示：按来源说清后果，本地条目写明是视频还是音乐。 */
     public static String confirmHint(int sourceType, int kind) {
+        // 电子书是「打开文件夹」授权来的文档，书架删除只移除记录，不碰手机里的文件
+        if (kind == 3) return "只会从书架移除这条记录，手机里的书文件不会删除";
         String what = kind == 2 ? "该视频文件" : "该音乐文件";
         if (sourceType == 1) return "会从手机存储中删除" + what + "并在媒体库移除，不可恢复";
         if (sourceType == 2) return "会删除已下载到本地的缓存文件并在媒体库移除，不可恢复";
