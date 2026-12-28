@@ -462,8 +462,9 @@ private fun LibraryScreen(vm: AppViewModel, onAddBookFolder: () -> Unit) {
                             vm = vm,
                             m = m,
                             onClick = {
-                                vm.playFrom(list, index)
-                                if (m.kind == 2) vm.showVideo = true
+                                // 视频统一走 playSingle：它会去全库捞同剧集、按集号排好再播，
+                                // 这样就算当前分类里只筛出一集，也能接着播下一集
+                                if (m.kind == 2) vm.playSingle(m) else vm.playFrom(list, index)
                             }
                         )
                     }
@@ -1426,9 +1427,9 @@ private fun FavoritesScreen(vm: AppViewModel, onBack: () -> Unit) {
         } else {
             LazyColumn(Modifier.fillMaxSize()) {
                 itemsIndexed(list, key = { _, it -> it.id }) { index, m ->
+                    // 收藏页同理：视频走 playSingle 组同剧集队列，音乐才按收藏列表顺序播
                     MediaRow(vm, m, onClick = {
-                        vm.playFrom(list, index)
-                        if (m.kind == 2) vm.showVideo = true
+                        if (m.kind == 2) vm.playSingle(m) else vm.playFrom(list, index)
                     })
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, thickness = 0.6.dp)
                 }

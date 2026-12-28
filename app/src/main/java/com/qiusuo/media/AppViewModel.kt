@@ -590,7 +590,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val same = list.filter { m ->
             if (m.kind != current.kind) return@filter false
             val ep = SeriesEpisodePolicy.parse(m.title, m.folder)
-            ep.hasEpisode && SeriesEpisodePolicy.sameSeries(curEp, ep)
+            if (!ep.hasEpisode || !SeriesEpisodePolicy.sameSeries(curEp, ep)) return@filter false
+            // 剧名相同但散在不同文件夹的（两部同名不同片），不串成一条队列；任一方没目录信息时只看剧名
+            current.folder.isBlank() || m.folder.isBlank() || m.folder == current.folder
         }
         if (same.size < 2) return list
         val ordered = same.sortedWith(Comparator { a, b ->
@@ -802,7 +804,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun engineLabel(): String = if (usingVlc) "VLC 开源引擎" else "ExoPlayer"
 
+    /**
+     * 点开一条：**视频不管从哪个入口点开，都按「同一部剧的集号顺序」组队列**，播完自动下一集。
+     *
+     * 以前只有「本地库列表里点」才会带上整张列表，从首页「继续播放」、收藏页、上次播放恢复点进去
+     * 都只拿单条，于是队列里只有这一集，播完就没了——用户看到的就是「在别处打开不会连播」。
+     * 这里统一改成：视频去全库捞同剧集（只捞本地文件与离线缓存，在线记录是一条一条的，不参与），
+     * 按集号排好，从点的那一集开始；音乐仍然只播这一首（音乐是单曲概念，不该被拖进剧集队列）。
+     */
     fun playSingle(item: MediaItem) {
+        if (item.kind == 2 && item.sourceType != 3) {
+            val pool = items.filter { it.kind == 2 && it.sourceType != 3 }
+            val ordered = orderForSeries(if (pool.any { it.id == item.id }) pool else pool + item, item)
+            val idx = ordered.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+            playFrom(ordered, idx)
+            showVideo = true
+            return
+        }
         playFrom(listOf(item), 0)
         if (item.kind == 2) showVideo = true
     }
