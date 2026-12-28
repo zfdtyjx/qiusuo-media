@@ -1,0 +1,36 @@
+name: apply-overlay-1.12.9
+
+on:
+  push:
+    paths:
+      - '.overlay/apply-1.12.9.txt'
+      - '.github/workflows/apply-1.12.9.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: fetch overlay
+        run: |
+          set -eux
+          U=$(head -1 .overlay/apply-1.12.9.txt)
+          for try in 1 2 3 4 5 6; do
+            curl -fL --connect-timeout 20 --max-time 300 -o /tmp/src.zip "$U" && [ -s /tmp/src.zip ] && break || sleep 8
+          done
+          test -s /tmp/src.zip
+          echo "3f79718ca7688578f5c019654c0b1a99963b7a524d9eb1a9786cdc403e6490a8  /tmp/src.zip" | sha256sum -c -
+      - name: unzip and push
+        run: |
+          set -eux
+          unzip -oq /tmp/src.zip
+          git config user.name "qiusuo-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A
+          git commit -m "src: 1.12.9 全方位检查修正（切集清A-B/列表缓存/退出写库挪到后台/通知冷启动补播/lint清零）" || echo nothing
+          git push
