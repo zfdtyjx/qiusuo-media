@@ -96,6 +96,8 @@ fun VideoScreen(vm: AppViewModel, onOpenQueue: (() -> Unit)? = null) {
     BackHandler { vm.closeVideo() }
     var showSpeed by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
+    // 片头片尾那排低频按钮默认收起，点「设 ›」才展开，省底下那一行的高度
+    var marksOpen by remember { mutableStateOf(false) }
     var hint by remember { mutableStateOf("") }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     // 控制层自动隐藏（对标 VLC/MX Player）：播放中 3.5 秒无操作自动收起，点画面再唤出；暂停时常显
@@ -392,7 +394,9 @@ fun VideoScreen(vm: AppViewModel, onOpenQueue: (() -> Unit)? = null) {
                     value = vm.position.coerceIn(0L, dur).toFloat(),
                     onValueChange = { vm.seekTo(it.toLong()) },
                     valueRange = 0f..dur.toFloat(),
+                    // 横屏时把进度条自身高度压下来：默认 48dp 的触摸区在横屏里太占画面
                     modifier = Modifier.weight(1f).padding(horizontal = 8.dp)
+                        .height(if (compact) 26.dp else 40.dp)
                 )
                 Text(fmtDuration(vm.duration), color = Color.White, fontSize = 10.sp)
             }
@@ -400,7 +404,7 @@ fun VideoScreen(vm: AppViewModel, onOpenQueue: (() -> Unit)? = null) {
             // 免得「快进 10 秒」和「下一集」挤在一起点错——两者图标以前都是三角+竖线，几乎分不出。
             if (compact) {
                 Box(Modifier.fillMaxWidth()) {
-                    PlaybackMainRowFor(vm, dur, Modifier.align(Alignment.Center))
+                    PlaybackMainRowFor(vm, dur, Modifier.align(Alignment.Center), compact = true)
                     PlaybackToolRowFor(
                         vm, Modifier.align(Alignment.CenterEnd),
                         onSpeed = { showSpeed = !showSpeed },
@@ -419,15 +423,38 @@ fun VideoScreen(vm: AppViewModel, onOpenQueue: (() -> Unit)? = null) {
             }
             // 智能片头片尾：播到片头结束点「设片头」、播到片尾开始点「设片尾」，同文件夹剧集共用；没设过不自动跳。
             // 这组是低频操作，靠左紧凑排，不再铺满整行跟主控抢注意力。
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start, verticalAlignment = Alignment.CenterVertically) {
-                Text("片头片尾", color = Color(0xFF9E9E9E), fontSize = 10.sp, modifier = Modifier.padding(end = 4.dp))
-                TextButton(onClick = { vm.markIntroHere(); tick++ }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("设片头", color = Color(0xFFB3E5FC), fontSize = 11.sp) }
-                TextButton(onClick = { vm.markOutroHere(); tick++ }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("设片尾", color = Color(0xFFB3E5FC), fontSize = 11.sp) }
-                TextButton(onClick = { vm.clearSkipMarksHere(); tick++ }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) { Text("清标记", color = Color(0xFFBDBDBD), fontSize = 11.sp) }
-                Text(
-                    "当前 片头 ${if (vm.introMarkMs > 0) fmtDuration(vm.introMarkMs) else "未设"} / 片尾 ${if (vm.outroMarkMs > 0) fmtDuration(vm.outroMarkMs) else "未设"}",
-                    color = Color(0xFFBDBDBD), fontSize = 10.sp, maxLines = 1
-                )
+            // 片头片尾是低频操作，平时收成一行小字按钮（只占 22dp 高），点开才露出设片头/设片尾/清标记，
+            // 以前整行常驻要把底部垫高一大截。
+            Row(
+                Modifier.fillMaxWidth().height(if (compact) 24.dp else 30.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val introStr = if (vm.introMarkMs > 0) fmtDuration(vm.introMarkMs) else "未设"
+                val outroStr = if (vm.outroMarkMs > 0) fmtDuration(vm.outroMarkMs) else "未设"
+                if (!marksOpen) {
+                    TextButton(
+                        onClick = { marksOpen = true },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier.height(22.dp)
+                    ) {
+                        Text("片头片尾 $introStr / $outroStr · 设 ›", color = Color(0xFFBDBDBD), fontSize = 10.sp)
+                    }
+                } else {
+                    TextButton(
+                        onClick = { marksOpen = false },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier.height(22.dp)
+                    ) {
+                        Text("收起 ‹", color = Color(0xFF9E9E9E), fontSize = 10.sp)
+                    }
+                    TextButton(onClick = { vm.markIntroHere(); tick++ }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp), modifier = Modifier.height(22.dp)) { Text("设片头", color = Color(0xFFB3E5FC), fontSize = 11.sp) }
+                    TextButton(onClick = { vm.markOutroHere(); tick++ }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp), modifier = Modifier.height(22.dp)) { Text("设片尾", color = Color(0xFFB3E5FC), fontSize = 11.sp) }
+                    TextButton(onClick = { vm.clearSkipMarksHere(); tick++ }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp), modifier = Modifier.height(22.dp)) { Text("清标记", color = Color(0xFFBDBDBD), fontSize = 11.sp) }
+                    Text(
+                        "片头 $introStr / 片尾 $outroStr",
+                        color = Color(0xFFBDBDBD), fontSize = 10.sp, maxLines = 1
+                    )
+                }
             }
             if (showSpeed) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
@@ -533,30 +560,37 @@ private fun Context.findActivity(): Activity? {
  * 快进快退用 Replay10 / Forward10（图标自带数字 10），跟切集的 Skip 三角+竖线一眼能分开，不会再点错。
  */
 @Composable
-private fun PlaybackMainRowFor(vm: AppViewModel, dur: Long, modifier: Modifier = Modifier) {
+private fun PlaybackMainRowFor(vm: AppViewModel, dur: Long, modifier: Modifier = Modifier, compact: Boolean = false) {
+    // 横屏（compact）把整排按钮收一档：38dp 触摸框 + 22/26dp 图标、播放键 42dp。
+    // 竖屏仍是原来的大尺寸，手指更好点。
+    val tap = if (compact) 38.dp else 48.dp
+    val sideIcon = if (compact) 20.dp else 24.dp
+    val jumpIcon = if (compact) 24.dp else 28.dp
+    val playBox = if (compact) 42.dp else 50.dp
+    val playIcon = if (compact) 28.dp else 34.dp
     Row(modifier, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { vm.previous() }) {
-            Icon(Icons.Filled.SkipPrevious, "上一集", tint = Color(0xFFE0E0E0), modifier = Modifier.size(24.dp))
+        IconButton(onClick = { vm.previous() }, modifier = Modifier.size(tap)) {
+            Icon(Icons.Filled.SkipPrevious, "上一集", tint = Color(0xFFE0E0E0), modifier = Modifier.size(sideIcon))
         }
-        IconButton(onClick = { vm.seekTo((vm.position - 10_000).coerceAtLeast(0)) }) {
-            Icon(Icons.Filled.Replay10, "后退10秒", tint = Color.White, modifier = Modifier.size(28.dp))
+        IconButton(onClick = { vm.seekTo((vm.position - 10_000).coerceAtLeast(0)) }, modifier = Modifier.size(tap)) {
+            Icon(Icons.Filled.Replay10, "后退10秒", tint = Color.White, modifier = Modifier.size(jumpIcon))
         }
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(if (compact) 2.dp else 4.dp))
         Box(
-            Modifier.size(50.dp).clip(CircleShape).background(Color(0x33FFFFFF)).clickable { vm.togglePlay() },
+            Modifier.size(playBox).clip(CircleShape).background(Color(0x33FFFFFF)).clickable { vm.togglePlay() },
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 if (vm.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                "播放/暂停", tint = Color.White, modifier = Modifier.size(34.dp)
+                "播放/暂停", tint = Color.White, modifier = Modifier.size(playIcon)
             )
         }
-        Spacer(Modifier.width(4.dp))
-        IconButton(onClick = { vm.seekTo((vm.position + 10_000).coerceAtMost(dur)) }) {
-            Icon(Icons.Filled.Forward10, "前进10秒", tint = Color.White, modifier = Modifier.size(28.dp))
+        Spacer(Modifier.width(if (compact) 2.dp else 4.dp))
+        IconButton(onClick = { vm.seekTo((vm.position + 10_000).coerceAtMost(dur)) }, modifier = Modifier.size(tap)) {
+            Icon(Icons.Filled.Forward10, "前进10秒", tint = Color.White, modifier = Modifier.size(jumpIcon))
         }
-        IconButton(onClick = { vm.next() }) {
-            Icon(Icons.Filled.SkipNext, "下一集", tint = Color(0xFFE0E0E0), modifier = Modifier.size(24.dp))
+        IconButton(onClick = { vm.next() }, modifier = Modifier.size(tap)) {
+            Icon(Icons.Filled.SkipNext, "下一集", tint = Color(0xFFE0E0E0), modifier = Modifier.size(sideIcon))
         }
     }
 }
