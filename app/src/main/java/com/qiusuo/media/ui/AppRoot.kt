@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -864,7 +866,14 @@ private fun QueueScreen(vm: AppViewModel, onBack: () -> Unit) {
         if (cur > 2) listState.scrollToItem(cur - 2)
     }
 
-    Column(Modifier.fillMaxSize()) {
+    // 必须给不透明底色：播放列表是盖在播放页/主页之上的覆盖层，没底色会把后面的视频画面透出来，
+    // 看上去像「列表里夹了一段视频」的黑白错乱。设置页、收藏页早就这么干了，这里之前漏了。
+    Column(
+        Modifier.fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 14.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
