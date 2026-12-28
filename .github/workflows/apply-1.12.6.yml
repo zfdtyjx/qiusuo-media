@@ -1,0 +1,36 @@
+name: apply-overlay-1.12.6
+
+on:
+  push:
+    paths:
+      - '.overlay/apply-1.12.6.txt'
+      - '.github/workflows/apply-1.12.6.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: fetch overlay
+        run: |
+          set -eux
+          U=$(head -1 .overlay/apply-1.12.6.txt)
+          for try in 1 2 3 4 5 6; do
+            curl -fL --connect-timeout 20 --max-time 300 -o /tmp/src.zip "$U" && [ -s /tmp/src.zip ] && break || sleep 8
+          done
+          test -s /tmp/src.zip
+          echo "3a22d0988ac5f4c4022d79faacfd3040c2b90a94a4fc541413af69919e951256  /tmp/src.zip" | sha256sum -c -
+      - name: unzip and push
+        run: |
+          set -eux
+          unzip -oq /tmp/src.zip
+          git config user.name "qiusuo-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A
+          git commit -m "src: 1.12.6 书架左滑移除文档（文件不动）" || echo nothing
+          git push
