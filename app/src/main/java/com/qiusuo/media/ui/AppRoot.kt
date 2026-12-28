@@ -27,11 +27,13 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -59,6 +61,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -368,6 +371,24 @@ private fun ContinueCard(m: MediaItem, onClick: () -> Unit) {
 // ---------------- 本地库 ----------------
 
 @OptIn(ExperimentalMaterial3Api::class)
+/** 本地库顶部的小页签：比默认 FilterChip 窄一圈，三个排完还能给右边的排序留位置。 */
+@Composable
+private fun TabChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(text, fontSize = 12.sp, maxLines = 1, softWrap = false) },
+        shape = RoundedCornerShape(50),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderWidth = 1.dp,
+            borderColor = MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier.height(30.dp)
+    )
+}
+
 @Composable
 private fun LibraryScreen(vm: AppViewModel, onAddBookFolder: () -> Unit) {
     val isBook = vm.kindTab == 3
@@ -379,15 +400,22 @@ private fun LibraryScreen(vm: AppViewModel, onAddBookFolder: () -> Unit) {
     var sortMenu by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(selected = vm.kindTab == 2, onClick = { vm.kindTab = 2; vm.catDim = "all"; vm.catValue = "" }, label = { Text("视频") })
-            Spacer(Modifier.width(8.dp))
-            FilterChip(selected = vm.kindTab == 1, onClick = { vm.kindTab = 1; vm.catDim = "all"; vm.catValue = "" }, label = { Text("音乐") })
-            Spacer(Modifier.width(8.dp))
-            FilterChip(selected = isBook, onClick = { vm.kindTab = 3; vm.catDim = "all"; vm.catValue = "" }, label = { Text("电子书") })
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            // 页签用紧凑尺寸：以前默认尺寸一屏刚好铺满，右边「排序：添加时间」被挤成一列竖字。
+            TabChip("视频", vm.kindTab == 2) { vm.kindTab = 2; vm.catDim = "all"; vm.catValue = "" }
+            Spacer(Modifier.width(6.dp))
+            TabChip("音乐", vm.kindTab == 1) { vm.kindTab = 1; vm.catDim = "all"; vm.catValue = "" }
+            Spacer(Modifier.width(6.dp))
+            TabChip("电子书", isBook) { vm.kindTab = 3; vm.catDim = "all"; vm.catValue = "" }
             Spacer(Modifier.weight(1f))
             Box {
-                TextButton(onClick = { sortMenu = true }) { Text("排序：${vm.sortBy.label}", fontSize = 12.sp) }
+                // 只显示当前排序名 + 小箭头，不再写「排序：」三个字，一行放得下也不会竖排
+                TextButton(
+                    onClick = { sortMenu = true },
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                ) {
+                    Text("${vm.sortBy.label} ▾", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                }
                 DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
                     SortBy.values().forEach { s ->
                         DropdownMenuItem(text = { Text(s.label) }, onClick = { vm.sortBy = s; sortMenu = false })
@@ -420,19 +448,33 @@ private fun LibraryScreen(vm: AppViewModel, onAddBookFolder: () -> Unit) {
             }
         }
 
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (isBook) {
+        if (isBook) {
+            // 以前统计文字和「自动扫描 / 开全盘权限 / 指定文件夹」全挤在同一行：
+            // 文字一长，右边那个「指定文件夹」就被压成一列竖排的红字，很难看。
+            // 现在分两层：上面一行只放统计/进度文字（最多两行、超出省略），下面一行单独放操作按钮，横向排、可左右滑。
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 Text(
                     vm.bookScanMsg.ifBlank { "${list.size} 本 · 点书名开始读 · 左滑可移除" },
-                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = { vm.scanBooks() }) { Text("自动扫描") }
-                if (!vm.allFilesGranted()) {
-                    TextButton(onClick = { vm.requestAllFiles() }) { Text("开全盘权限") }
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { vm.scanBooks() }) { Text("自动扫描", fontSize = 11.sp) }
+                    if (!vm.allFilesGranted()) {
+                        TextButton(onClick = { vm.requestAllFiles() }) { Text("开全盘权限", fontSize = 11.sp) }
+                    }
+                    TextButton(onClick = onAddBookFolder) { Text("选文件夹", fontSize = 11.sp) }
                 }
-                TextButton(onClick = onAddBookFolder) { Text("指定文件夹", fontSize = 11.sp) }
-            } else {
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("${list.size} 个 · ${vm.playMode.label} · 左滑可删", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.weight(1f))
                 TextButton(onClick = { vm.playQueueFromCurrent() }) { Text("从头连播") }
