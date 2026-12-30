@@ -25,6 +25,6 @@ jobs:
           set -eux
           git config user.name 'openstove-bot'
           git config user.email 'bot@users.noreply.github.com'
-          git add cdn/openstove/web-bundle-1.7.47.8.zip
+          git add -f cdn/openstove/web-bundle-1.7.47.8.zip
           git commit -m '托管开锅轻量合并包 1.7.47.8（5.08MB）' || echo nothing
           git push
