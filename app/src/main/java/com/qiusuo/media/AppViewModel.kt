@@ -731,8 +731,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun playFrom(list: List<MediaItem>, index: Int) {
         if (list.isEmpty()) return
         val picked = list[index.coerceIn(0, list.size - 1)]
-        // 同一部剧的集按集号顺序连播，不跟着「添加时间」乱跳
-        val ordered = orderForSeries(list, picked)
+        // 同一部剧的集按集号顺序连播，不跟着「添加时间」乱跳；音乐不参与剧集重排（原声带里带「第3集」也不能被打乱）
+        val ordered = if (picked.kind == 2) orderForSeries(list, picked) else list
         val safeIndex = ordered.indexOfFirst { it.id == picked.id }.let { if (it < 0) 0 else it }
         val item = ordered[safeIndex]
         // 在线记录：库里存的是当时的直链，可能过期或源站换文件；先重新解析，成功再播，失败给明确原因
@@ -955,6 +955,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             showVideo = true
             return
         }
+        // 音乐：点一首要带着「全部音乐」做队列，否则队列只有这一首，
+        // 随机播放/顺序播放都只会在这一首里循环——用户看到的就是「点了随机还是一首歌来回放」。
+        if (item.kind == 1) {
+            val pool = items.filter { it.kind == 1 && OnlineRecordPolicy.belongsToLocalLibrary(it.sourceType) }
+                .let { if (it.any { m -> m.id == item.id }) it else it + item }
+            val at = pool.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
+            playFrom(pool, at)
+            return
+        }
         playFrom(listOf(item), 0)
         if (item.kind == 2) showVideo = true
     }
@@ -996,6 +1005,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val c = controller ?: return
         val count = c.mediaItemCount
         if (count <= 0) return
+        // 随机模式下点「下一首」必须跳到随机的那一首：以前一律 seekTo(idx+1) 走队列顺序，
+        // 用户开了随机还是按顺序来，看着就是「随机没生效」。
+        if (currentLoopMode() == PlayMode.SHUFFLE && count > 1) { c.seekToNextMediaItem(); return }
         val idx = c.currentMediaItemIndex.coerceIn(0, count - 1)
         // 手动点「下一个」必须真的换下一首：单曲循环下 seekToNextMediaItem() 会按循环模式留在当前首，不能依赖它
         if (idx + 1 < count) { c.seekTo(idx + 1, 0L); return }
@@ -1038,6 +1050,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             toast = "播放列表只有这一条，已回到片头"
             return
         }
+        if (currentLoopMode() == PlayMode.SHUFFLE && count > 1) { c.seekToPreviousMediaItem(); return }
         // 已经是第一条：顺序播放没有「前一条」，给个明确提示，别默默拉回片头让人以为点了没反应
         if (idx == 0 && currentLoopMode() == PlayMode.ORDER) {
             c.seekTo(0L)
@@ -1087,6 +1100,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         Prefs.videoLoopOne = on
         if (playingKind == 2) applyPlayMode(playMode, forVideo = true)
         toast = if (on) "视频：播完只循环这一集" else "视频：播完自动播下一集"
+    }
+
+    /**
+     * 本地库-音乐那一栏的按钮：点一下换一档播放顺序（顺序 → 列表循环 → 单曲循环 → 随机 → 顺序）。
+     * 没在放音乐时顺手从头开播，避免点了只改模式、屏幕没动静。
+     */
+    fun cycleMusicMode() {
+        cyclePlayMode()
+        if (playingKind != 1) playQueueFromCurrent()
+        toast = "音乐播放顺序：${playMode.label}"
     }
 
     /** 音乐播放页“播放模式”按钮：顺序 → 列表循环 → 单曲循环 → 随机 → 回到顺序。 */

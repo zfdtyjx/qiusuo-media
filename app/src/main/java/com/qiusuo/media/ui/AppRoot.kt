@@ -475,9 +475,20 @@ private fun LibraryScreen(vm: AppViewModel, onAddBookFolder: () -> Unit) {
             }
         } else {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${list.size} 个 · ${vm.playMode.label} · 左滑可删", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${list.size} 个 · 左滑可删", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = { vm.playQueueFromCurrent() }) { Text("从头连播") }
+                if (vm.kindTab == 1) {
+                    // 音乐这一栏：原来写死的「从头连播」改成播放顺序开关，点一下换一档
+                    // （顺序播放 → 列表循环 → 单曲循环 → 随机播放 → 顺序播放），一眼看得出当前是什么模式
+                    TextButton(
+                        onClick = { vm.cycleMusicMode() },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                    ) {
+                        Text("${vm.playMode.label} ▾", fontSize = 11.sp, maxLines = 1, softWrap = false)
+                    }
+                } else {
+                    TextButton(onClick = { vm.playQueueFromCurrent() }) { Text("从头连播") }
+                }
             }
         }
 
