@@ -1,0 +1,30 @@
+name: publish-openstove-bundle-v2
+
+on:
+  push:
+    paths:
+      - '.github/workflows/publish-openstove-bundle-v2.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: fetch and verify bundle
+        run: |
+          set -eux
+          mkdir -p cdn/openstove
+          curl -fL --retry 5 --connect-timeout 20 --max-time 300 -o cdn/openstove/web-bundle-1.7.47.8.zip 'https://aka.doubaocdn.com/s/EHAbIToqAH'
+          echo 'fd6b1c0a4a4d632bf82ae8ac2180e71a163a4290b6d6475300ce1e2738b2c3e9  cdn/openstove/web-bundle-1.7.47.8.zip' | sha256sum -c -
+      - name: commit and push
+        run: |
+          set -eux
+          git config user.name 'openstove-bot'
+          git config user.email 'bot@users.noreply.github.com'
+          git add -f cdn/openstove/web-bundle-1.7.47.8.zip
+          git commit -m '托管开锅轻量合并包 1.7.47.8（5.08MB）' || echo nothing
+          git push
