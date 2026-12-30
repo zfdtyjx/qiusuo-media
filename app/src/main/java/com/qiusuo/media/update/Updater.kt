@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
 import com.qiusuo.media.domain.CacheBudgetPolicy
+import com.qiusuo.media.domain.DeltaPatch
 import com.qiusuo.media.domain.HttpResumable
 import com.qiusuo.media.domain.UpdatePolicy
 import com.qiusuo.media.domain.WebOverlayPolicy
@@ -66,6 +67,14 @@ object Updater {
         .callTimeout(8, TimeUnit.SECONDS)
         .build()
 
+    data class DeltaInfo(
+        val fromVersion: String,
+        val fromSha256: String,
+        val url: String,
+        val size: Long,
+        val sha256: String
+    )
+
     data class UpdateInfo(
         val version: String,
         val versionCode: Int,
@@ -73,7 +82,8 @@ object Updater {
         val size: Long,
         val sha256: String,
         val notes: String,
-        val minAppVersion: String = "1.0.0"
+        val minAppVersion: String = "1.0.0",
+        val deltas: List<DeltaInfo> = emptyList()
     )
 
     private fun fetchText(url: String): String {
@@ -95,10 +105,28 @@ object Updater {
             size = o.optLong("size", 0),
             sha256 = o.optString("sha256", ""),
             notes = o.optString("notes", ""),
-            minAppVersion = o.optString("minAppVersion", "1.0.0")
+            minAppVersion = o.optString("minAppVersion", "1.0.0"),
+            deltas = parseDeltas(o)
         )
     } catch (e: Exception) {
         null
+    }
+
+    private fun parseDeltas(o: JSONObject): List<DeltaInfo> {
+        val arr = o.optJSONArray("deltas") ?: return emptyList()
+        val out = ArrayList<DeltaInfo>(arr.length())
+        for (i in 0 until arr.length()) {
+            try {
+                val d = arr.getJSONObject(i)
+                val u = d.optString("url")
+                val from = d.optString("fromVersion")
+                val fromSha = d.optString("fromSha256")
+                if (u.isNotBlank() && from.isNotBlank() && fromSha.length == 64) {
+                    out.add(DeltaInfo(from, fromSha, u, d.optLong("size", 0), d.optString("sha256", "")))
+                }
+            } catch (_: Exception) { }
+        }
+        return out
     }
 
     /** 单个源的检查结果：让「检查更新」能把每个源的真实结果摊开给用户看。 */
@@ -300,6 +328,9 @@ object Updater {
         val target = File(dir, "qiusuo-${info.version}.apk")
         if (target.exists() && target.length() == info.size) return@withContext target
 
+        // 省流量更新：本机旧安装包 + 补丁本地合成新包；不匹配/不划算/失败都回退完整包
+        if (tryDeltaDownload(context, info, dir, target, onProgress)) return@withContext target
+
         val started = System.currentTimeMillis()
         var lastEmit = 0L
         val cb = object : HttpResumable.Cb {
@@ -352,6 +383,70 @@ object Updater {
         if (target.exists()) target.delete()
         part.renameTo(target)
         target
+    }
+
+    /**
+     * 省流量差分：仅当本机安装包真实 SHA-256 匹配补丁基线、且补丁确实省流量时才下载补丁，
+     * 本地合成后校验新包大小/SHA-256；任何一步失败返回 false，由调用方回退完整包。
+     */
+    private fun tryDeltaDownload(
+        context: Context,
+        info: UpdateInfo,
+        dir: File,
+        target: File,
+        onProgress: (permille: Int, line: String) -> Unit
+    ): Boolean {
+        if (info.deltas.isEmpty() || info.size <= 0 || !CacheBudgetPolicy.isValidSha256(info.sha256)) return false
+        return try {
+            val appInfo = context.packageManager.getApplicationInfo(context.packageName, 0)
+            val oldApk = File(appInfo.sourceDir)
+            if (!oldApk.exists()) return false
+            val installedVer = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
+            val installedSha = sha256(oldApk)
+            val delta = info.deltas.firstOrNull {
+                UpdatePolicy.matchesDeltaBase(it.fromVersion, it.fromSha256, installedVer, installedSha)
+            } ?: return false
+            if (!UpdatePolicy.shouldUseDelta(delta.size, info.size)) return false
+
+            val patch = File(dir, "qiusuo-${info.version}.osdelta.part")
+            val merged = File(dir, "qiusuo-${info.version}.apk.delta")
+            try {
+                val started = System.currentTimeMillis()
+                var lastEmit = 0L
+                val cb = object : HttpResumable.Cb {
+                    override fun cancelled(): Boolean = false
+                    override fun progress(got: Long, total: Long, resumedFrom: Long) {
+                        val now = System.currentTimeMillis()
+                        if (!com.qiusuo.media.domain.UpdateProgressPolicy.shouldEmit(lastEmit, now, got, total)) return
+                        lastEmit = now
+                        val p = Math.min(999, com.qiusuo.media.domain.UpdateProgressPolicy.permille(got, total))
+                        val speed = com.qiusuo.media.domain.UpdateProgressPolicy.speed(got - resumedFrom, now - started)
+                        onProgress(p, com.qiusuo.media.domain.UpdateProgressPolicy.stageLine("正在下载省流量补丁", got, total, speed))
+                    }
+                }
+                onProgress(0, "正在下载省流量补丁…")
+                HttpResumable.fetch(delta.url, patch, delta.size, "QiusuoMedia/1.0", cb)
+                if (delta.size > 0 && patch.length() != delta.size) throw java.io.IOException("补丁大小不符")
+                if (CacheBudgetPolicy.isValidSha256(delta.sha256) && !delta.sha256.equals(sha256(patch), ignoreCase = true))
+                    throw java.io.IOException("补丁 SHA-256 不符")
+                onProgress(999, "补丁下载完成，正在本地合成安装包…")
+                if (merged.exists()) merged.delete()
+                DeltaPatch.apply(oldApk, patch, merged)
+                if (merged.length() != info.size) throw java.io.IOException("合成安装包大小不符")
+                if (!info.sha256.equals(sha256(merged), ignoreCase = true)) throw java.io.IOException("合成安装包 SHA-256 不符")
+                if (target.exists()) target.delete()
+                if (!merged.renameTo(target)) throw java.io.IOException("保存合成安装包失败")
+                patch.delete()
+                onProgress(1000, "省流量更新包已合成")
+                true
+            } catch (e: Exception) {
+                patch.delete(); merged.delete()
+                onProgress(0, "差量补丁不可用（${e.message ?: "校验失败"}），改下完整包…")
+                false
+            }
+        } catch (e: Exception) {
+            false
+        }
     }
 
     fun sha256(file: File): String {
