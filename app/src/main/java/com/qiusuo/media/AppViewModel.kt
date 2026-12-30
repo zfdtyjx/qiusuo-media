@@ -1104,11 +1104,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * 本地库-音乐那一栏的按钮：点一下换一档播放顺序（顺序 → 列表循环 → 单曲循环 → 随机 → 顺序）。
-     * 没在放音乐时顺手从头开播，避免点了只改模式、屏幕没动静。
+     * 只改模式，绝不动播放：没在放就保持停着，别点一下模式就自己开始唱。
      */
     fun cycleMusicMode() {
         cyclePlayMode()
-        if (playingKind != 1) playQueueFromCurrent()
         toast = "音乐播放顺序：${playMode.label}"
     }
 
