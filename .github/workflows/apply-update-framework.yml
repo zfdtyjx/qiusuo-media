@@ -1,0 +1,35 @@
+name: apply-update-framework
+
+on:
+  push:
+    paths:
+      - '.github/workflows/apply-update-framework.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: fetch framework overlay
+        run: |
+          set -eux
+          U='https://aka.doubaocdn.com/s/edliOmYkr2'
+          for try in 1 2 3 4 5 6; do
+            curl -fL --connect-timeout 20 --max-time 300 -o /tmp/fw.zip "$U" && [ -s /tmp/fw.zip ] && break || sleep 8
+          done
+          test -s /tmp/fw.zip
+          echo 'f4f0d4fa25eeefe56996a897a7fe4c21e8052f6ab2a8b59cb7c8df47fa45b4dd  /tmp/fw.zip' | sha256sum -c -
+      - name: unzip and push
+        run: |
+          set -eux
+          unzip -oq /tmp/fw.zip
+          git config user.name 'qiusuo-bot'
+          git config user.email 'bot@users.noreply.github.com'
+          git add -A
+          git commit -m '接入更新框架14条：DeltaPatch省流量差分、实际流量口径与单包策略' || echo nothing
+          git push
